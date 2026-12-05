@@ -2,6 +2,7 @@
 
 import { localInterpret } from "@/lib/music/fallbacks";
 import type { Melody } from "@/lib/music/types";
+import { selectionFor } from "../AppProvider";
 import { IconRefresh, IconSparkles, IconWave } from "../icons";
 import { Notice, SkeletonLines, Spinner } from "../ui";
 import { SectionHeader, SourceBadge, useAiTask } from "./shared";
@@ -9,7 +10,8 @@ import { SectionHeader, SourceBadge, useAiTask } from "./shared";
 export function InterpretSection({ melody }: { melody: Melody }) {
   const { cached, loading, error, run } = useAiTask("interpret", melody);
   const k = melody.key!.best;
-  const generate = () => run({}, () => localInterpret(melody.notes, k.tonic, k.mode));
+  const selected = selectionFor(melody)?.chords;
+  const generate = () => run({ chords: selected }, () => localInterpret(melody.notes, k.tonic, k.mode));
   const d = cached?.data;
 
   return (
@@ -41,7 +43,7 @@ export function InterpretSection({ melody }: { melody: Melody }) {
               <span className="label">Character & structure</span>
               <SourceBadge source={cached!.source} model={cached!.model} modelVersion={cached!.modelVersion} />
             </div>
-            {d.character && <p className="text-[15px] font-medium leading-relaxed text-white">{d.character}</p>}
+            {d.character && <p className="text-[15px] font-medium leading-relaxed text-fg">{d.character}</p>}
             {d.structure && <p className="text-sm leading-relaxed text-slate-300">{d.structure}</p>}
             {(d.genre_fit.length > 0 || d.title_ideas.length > 0) && (
               <div className="mt-auto flex flex-wrap gap-2 pt-1">

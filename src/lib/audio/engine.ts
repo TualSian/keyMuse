@@ -89,9 +89,27 @@ export function connectStream(stream: MediaStream): { ac: AudioContext; source: 
 
 const WORKLET_SRC = `
 class CaptureProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.buf = new Float32Array(512);
+    this.offset = 0;
+  }
   process(inputs) {
     const ch = inputs[0] && inputs[0][0];
-    if (ch) this.port.postMessage(ch.slice(0));
+    if (!ch) return true;
+    let i = 0;
+    while (i < ch.length) {
+      const take = Math.min(this.buf.length - this.offset, ch.length - i);
+      this.buf.set(ch.subarray(i, i + take), this.offset);
+      this.offset += take;
+      i += take;
+      if (this.offset === this.buf.length) {
+        const out = this.buf;
+        this.port.postMessage(out, [out.buffer]);
+        this.buf = new Float32Array(512);
+        this.offset = 0;
+      }
+    }
     return true;
   }
 }
@@ -108,7 +126,7 @@ export interface RecorderHandle {
   elapsed: () => number;
 }
 
-export async function startRecorder(stream: MediaStream): Promise<RecorderHandle> {
+export async function startRecorder(stream: MediaStream, opts: { onStreamEnded?: () => void } = {}): Promise<RecorderHandle> {
   const { ac, source } = connectStream(stream);
   await ac.resume();
   const analyser = ac.createAnalyser();
@@ -117,6 +135,13 @@ export async function startRecorder(stream: MediaStream): Promise<RecorderHandle
   const chunks: Float32Array[] = [];
   const startedAt = ac.currentTime;
   let cleanup: () => void;
+  let stopped = false;
+
+  const track = stream.getAudioTracks()[0];
+  const handleEnded = () => {
+    if (!stopped) opts.onStreamEnded?.();
+  };
+  track?.addEventListener("ended", handleEnded);
 
   // A muted sink keeps the graph pulling audio without echoing the mic to the speakers.
   const sink = ac.createGain();
@@ -134,8 +159,10 @@ export async function startRecorder(stream: MediaStream): Promise<RecorderHandle
     source.connect(node);
     node.connect(sink);
     cleanup = () => {
+      track?.removeEventListener("ended", handleEnded);
       node.port.onmessage = null;
       source.disconnect();
+      analyser.disconnect();
       node.disconnect();
       sink.disconnect();
     };
@@ -145,8 +172,10 @@ export async function startRecorder(stream: MediaStream): Promise<RecorderHandle
     source.connect(proc);
     proc.connect(sink);
     cleanup = () => {
+      track?.removeEventListener("ended", handleEnded);
       proc.onaudioprocess = null;
       source.disconnect();
+      analyser.disconnect();
       proc.disconnect();
       sink.disconnect();
     };
@@ -157,6 +186,8 @@ export async function startRecorder(stream: MediaStream): Promise<RecorderHandle
     sampleRate: ac.sampleRate,
     elapsed: () => ac.currentTime - startedAt,
     stop: () => {
+      if (stopped) return new Float32Array(0);
+      stopped = true;
       cleanup();
       const total = chunks.reduce((s, c) => s + c.length, 0);
       const out = new Float32Array(total);
@@ -165,6 +196,7 @@ export async function startRecorder(stream: MediaStream): Promise<RecorderHandle
         out.set(c, off);
         off += c.length;
       }
+      chunks.length = 0;
       return out;
     },
   };
@@ -178,7 +210,7 @@ interface Playback {
   bus: GainNode;
   timers: ReturnType<typeof setTimeout>[];
   onEnd?: () => void;
-  src?: AudioBufferSourceNode;
+  sources: AudioScheduledSourceNode[];
 }
 let current: Playback | null = null;
 let master: GainNode | null = null;
@@ -186,8 +218,14 @@ let master: GainNode | null = null;
 function out(ac: AudioContext): GainNode {
   if (!master || master.context !== ac) {
     master = ac.createGain();
-    master.gain.value = 0.5;
+    master.gain.value = 0.55;
     const comp = ac.createDynamicsCompressor();
+    // Transparent safety limiter to prevent digital clipping on multi-voice / chord playback
+    comp.threshold.value = -3;
+    comp.knee.value = 6;
+    comp.ratio.value = 12;
+    comp.attack.value = 0.003;
+    comp.release.value = 0.15;
     master.connect(comp).connect(ac.destination);
   }
   return master;
@@ -197,7 +235,7 @@ function newPlayback(ac: AudioContext, onEnd?: () => void): Playback {
   stopAllPlayback();
   const bus = ac.createGain();
   bus.connect(out(ac));
-  current = { bus, timers: [], onEnd };
+  current = { bus, timers: [], onEnd, sources: [] };
   return current;
 }
 
@@ -220,10 +258,12 @@ export function stopAllPlayback() {
   p.bus.gain.setValueAtTime(p.bus.gain.value, now);
   p.bus.gain.linearRampToValueAtTime(0, now + 0.04);
   setTimeout(() => {
-    try {
-      p.src?.stop();
-    } catch {
-      /* already stopped */
+    for (const src of p.sources) {
+      try {
+        src.stop();
+      } catch {
+        /* already stopped */
+      }
     }
     p.bus.disconnect();
   }, 80);
@@ -242,7 +282,7 @@ export function playSamples(samples: Float32Array, sampleRate: number, onEnd?: (
   const g = ac.createGain();
   g.gain.value = peak > 0 ? Math.min(8, 0.8 / peak) : 1; // normalise quiet recordings
   src.connect(g).connect(p.bus);
-  p.src = src;
+  p.sources.push(src);
   src.onended = () => finish(p);
   src.start();
   return () => (current === p ? stopAllPlayback() : undefined);
@@ -277,6 +317,13 @@ export function playTone(midi: number, when: number, duration: number, velocity 
   o1.connect(filt);
   o2.connect(g2).connect(filt);
   filt.connect(env).connect(target);
+  o1.onended = () => {
+    o1.disconnect();
+    o2.disconnect();
+    g2.disconnect();
+    filt.disconnect();
+    env.disconnect();
+  };
   o1.start(when);
   o2.start(when);
   o1.stop(when + duration + 0.3);
@@ -325,4 +372,77 @@ export function playChordSequence(chords: number[][], opts: { secondsPerChord?: 
   });
   p.timers.push(setTimeout(() => finish(p), (t0 + chords.length * per - ac.currentTime) * 1000 + 50));
   return chords.length * per;
+}
+
+// ---------- Multitrack (vocal arrangement) ----------
+
+export interface PlayTrack {
+  samples: Float32Array;
+  gain: number;
+  pan: number;
+  delay?: number; // seconds
+}
+
+export interface MultitrackHandle {
+  /** live volume change for track i (0 = silent) */
+  setGain: (i: number, gain: number) => void;
+  /** current playback position in seconds (recording time base) */
+  position: () => number;
+  stop: () => void;
+}
+
+/**
+ * Play several sample-aligned tracks together (original voice + harmony voices) from `offset`
+ * seconds, each through its own gain and stereo panner. Applies gentle shared gain-staging so
+ * quiet mic recordings are audible without clipping when harmony layers sum together.
+ */
+export function playMultitrack(tracks: PlayTrack[], sampleRate: number, opts: { offset?: number; onEnd?: () => void; normalize?: boolean } = {}): MultitrackHandle {
+  const ac = getAudioContext();
+  const p = newPlayback(ac, opts.onEnd);
+  const offset = Math.max(0, opts.offset ?? 0);
+  const t0 = ac.currentTime + 0.06;
+  const gains: GainNode[] = [];
+  let longest = 0;
+
+  // Shared headroom-aware gain staging: boost quiet recordings up to 6x, attenuate hot ones
+  // slightly so up to 3 layered tracks stay below clipping into the master safety limiter.
+  let norm = 1;
+  if (opts.normalize !== false && tracks.length > 0) {
+    let refPeak = 0;
+    const ref = tracks[0].samples;
+    for (let i = 0; i < ref.length; i += 4) refPeak = Math.max(refPeak, Math.abs(ref[i]));
+    if (refPeak > 1e-4) norm = Math.max(0.5, Math.min(6, 0.55 / refPeak));
+  }
+
+  tracks.forEach((t) => {
+    const buf = ac.createBuffer(1, Math.max(1, t.samples.length), sampleRate);
+    buf.copyToChannel(t.samples as Float32Array<ArrayBuffer>, 0);
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    const g = ac.createGain();
+    g.gain.value = Math.max(0, t.gain) * norm;
+    const pan = ac.createStereoPanner ? ac.createStereoPanner() : null;
+    if (pan) {
+      pan.pan.value = Math.max(-1, Math.min(1, t.pan));
+      src.connect(g).connect(pan).connect(p.bus);
+    } else src.connect(g).connect(p.bus);
+    const delay = t.delay ?? 0;
+    const startAt = t0 + Math.max(0, delay - offset);
+    const from = Math.max(0, offset - delay);
+    if (from < buf.duration) {
+      src.start(startAt, from);
+      p.sources.push(src);
+      longest = Math.max(longest, startAt - t0 + (buf.duration - from));
+    }
+    gains.push(g);
+  });
+  p.timers.push(setTimeout(() => finish(p), longest * 1000 + 120));
+  return {
+    setGain: (i, gain) => {
+      const g = gains[i];
+      if (g) g.gain.setTargetAtTime(Math.max(0, gain) * norm, ac.currentTime, 0.015);
+    },
+    position: () => offset + Math.max(0, ac.currentTime - t0),
+    stop: () => (current === p ? stopAllPlayback() : undefined),
+  };
 }

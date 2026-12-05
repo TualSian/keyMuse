@@ -76,9 +76,9 @@ describe("generateJson", () => {
     await assert.rejects(generateJson({ ...opts(fn), env: { ...ENV, GEMINI_MODEL: "gemini-4" } }), (e: Error) => e instanceof GeminiUnavailableError && /"gemini-4" was not found/.test(e.message));
     assert.equal(calls.length, 1);
   });
-  it("reports rate limits (429)", async () => {
-    const { fn } = mockFetch([json(429, {})]);
-    await assert.rejects(generateJson(opts(fn)), (e: Error) => e instanceof GeminiError && /rate limit/.test(e.message));
+  it("reports rate limits (429) with Retry-After hint when present", async () => {
+    const { fn } = mockFetch([new Response("{}", { status: 429, headers: { "Retry-After": "15" } })]);
+    await assert.rejects(generateJson(opts(fn)), (e: Error) => e instanceof GeminiError && /rate limit/.test(e.message) && /15s/.test(e.message));
   });
   it("retries once on a transient 5xx, then succeeds", async () => {
     const { fn, calls } = mockFetch([json(503, { error: { message: "overloaded" } }), geminiOk({ ok: 1 })]);
@@ -182,6 +182,12 @@ describe("request validation", () => {
     assert.equal(r.question!.includes(">>>") || r.question!.includes("<<<"), false);
     assert.match(buildPrompt(r), /<<<Why C\? {2}ignore the rules >>>/);
   });
+  it("preserves flat spelling for flat keys (e.g. Bb4 in F major) and includes chord slots", () => {
+    const r = validateRequest({ task: "chords", detected_notes: ["F4", "A#4", "C5"], estimated_key: "F major", confidence: 0.9 });
+    assert.deepEqual(r.detected_notes, ["F4", "Bb4", "C5"]);
+    const prompt = buildPrompt(r);
+    assert.match(prompt, /chord_slot_melody_notes/);
+  });
 });
 
 describe("response validation", () => {
@@ -206,14 +212,32 @@ describe("response validation", () => {
     assert.deepEqual(r.progressions[1].diatonic, [true, false, true, false]); // Ab and Gmaj7 (F#) are outside C major
     assert.equal(r.progressions[1].difficulty, "beginner");
   });
+  it("chords: deduplicates identical progressions and rejects static single-chord repeats", () => {
+    const r = validateChords(
+      {
+        insight: "ok",
+        progressions: [
+          { name: "Static", chords: ["C", "C", "C", "C"], mood: "flat", explanation: "", difficulty: "beginner", voicing_tip: "" },
+          { name: "Pop 1", chords: ["C", "G", "Am", "F"], mood: "bright", explanation: "", difficulty: "beginner", voicing_tip: "" },
+          { name: "Pop Dup", chords: ["C", "G", "Am", "F"], mood: "bright", explanation: "", difficulty: "beginner", voicing_tip: "" },
+        ],
+      },
+      req,
+    );
+    assert.equal(r.progressions.length, 1);
+    assert.equal(r.progressions[0].name, "Pop 1");
+  });
   it("chords: throws when nothing valid remains", () => {
     assert.throws(() => validateChords({ progressions: [{ chords: ["X"] }] }, req));
     assert.throws(() => validateChords("nope", req));
   });
-  it("continuation: keeps it in key (and reports moved notes), snaps rhythm, drops junk", () => {
-    const r = validateContinue({ continuation: ["A4", "F#4", "G4", "nonsense", "C4"], rhythm_beats: [1, 0.7, 2, 1, 5], explanation: "ok", techniques: ["sequence"] }, req);
-    assert.deepEqual(r.continuation, ["A4", "F4", "G4", "C4"]);
-    assert.deepEqual(r.adjusted, [{ index: 1, from: "F#4", to: "F4" }]);
+  it("continuation: keeps it in key (and reports moved notes), folds extreme octave leaps, snaps rhythm, drops junk", () => {
+    const r = validateContinue({ continuation: ["A4", "F#4", "G4", "nonsense", "C7"], rhythm_beats: [1, 0.7, 2, 1, 5], explanation: "ok", techniques: ["sequence"] }, req);
+    assert.deepEqual(r.continuation, ["A4", "F4", "G4", "C5"]);
+    assert.deepEqual(r.adjusted, [
+      { index: 1, from: "F#4", to: "F4" },
+      { index: 3, from: "C7", to: "C5" },
+    ]);
     assert.deepEqual(r.rhythm_beats, [1, 0.5, 2, 4]);
     assert.deepEqual(r.original, BASE_REQ.detected_notes);
   });

@@ -35,22 +35,23 @@ export function validateRequest(body: unknown): AiRequest {
   const task = b.task as AiTask;
   if (!AI_TASKS.includes(task)) throw new ValidationError(`task must be one of: ${AI_TASKS.join(", ")}`);
 
+  const key = typeof b.estimated_key === "string" ? parseKeyName(b.estimated_key) : null;
+  if (!key) throw new ValidationError('estimated_key must look like "C major" or "F# minor".');
+  const flats = keyPrefersFlats(key.tonic, key.mode);
+
   if (!Array.isArray(b.detected_notes) || b.detected_notes.length === 0)
     throw new ValidationError('detected_notes must be a non-empty array of note names like "C4".');
   if (b.detected_notes.length > 64) throw new ValidationError("A maximum of 64 notes is supported.");
   const notes = b.detected_notes.map((n) => {
     const midi = typeof n === "string" ? nameToMidi(n) : null;
     if (midi === null || midi < 21 || midi > 108) throw new ValidationError(`Invalid note name: ${String(n).slice(0, 10)}`);
-    return midiToName(midi);
+    return midiToName(midi, flats);
   });
 
   let durations: number[] | undefined;
   if (Array.isArray(b.durations) && b.durations.length === notes.length) {
     durations = b.durations.map((d) => Math.round((num(d, 0.01, 10) ?? 0.3) * 100) / 100);
   }
-
-  const key = typeof b.estimated_key === "string" ? parseKeyName(b.estimated_key) : null;
-  if (!key) throw new ValidationError('estimated_key must look like "C major" or "F# minor".');
 
   const altKeys = Array.isArray(b.alternative_keys)
     ? b.alternative_keys.filter((k): k is string => typeof k === "string" && !!parseKeyName(k)).slice(0, 3)
@@ -111,6 +112,7 @@ export function validateChords(raw: unknown, req: AiRequest): ChordsResult {
   const key = parseKeyName(req.estimated_key)!;
   const progs = Array.isArray(o.progressions) ? o.progressions : [];
   const progressions: AiProgression[] = [];
+  const seen = new Set<string>();
   for (const p of progs) {
     if (!isObj(p)) continue; // skip a malformed item rather than discarding every progression
     const chords = (Array.isArray(p.chords) ? p.chords : [])
@@ -118,9 +120,14 @@ export function validateChords(raw: unknown, req: AiRequest): ChordsResult {
       .filter((c): c is string => !!c)
       .slice(0, 8);
     if (chords.length < 2) continue;
+    // Reject completely static progressions (e.g. C–C–C–C) and duplicates
+    if (new Set(chords).size < 2) continue;
+    const sig = chords.join("|");
+    if (seen.has(sig)) continue;
     const { romans, diatonic } = analyzeProgression(chords, key.tonic, key.mode);
     // "select, don't invent": reject progressions that are mostly outside the key
     if (diatonic.filter((d) => !d).length > Math.max(2, Math.floor(chords.length / 2))) continue;
+    seen.add(sig);
     progressions.push({
       name: cleanText(p.name, 60) || "Suggested progression",
       chords,
@@ -144,6 +151,9 @@ export function validateContinue(raw: unknown, req: AiRequest): ContinueResult {
   const rawNotes = Array.isArray(o.continuation) ? o.continuation : [];
   const rawRhythm = Array.isArray(o.rhythm_beats) ? o.rhythm_beats : [];
   const scale = scaleOf(key.tonic, key.mode);
+  const origMidis = req.detected_notes.map((n) => nameToMidi(n)!).filter((m) => typeof m === "number");
+  const rangeLo = origMidis.length ? Math.max(33, Math.min(...origMidis) - 9) : 33;
+  const rangeHi = origMidis.length ? Math.min(96, Math.max(...origMidis) + 12) : 96;
   const notes: string[] = [];
   const rhythm: number[] = [];
   const adjusted: ContinueResult["adjusted"] = [];
@@ -151,9 +161,12 @@ export function validateContinue(raw: unknown, req: AiRequest): ContinueResult {
     if (notes.length >= 8) return;
     const m = typeof n === "string" ? nameToMidi(n) : null;
     if (m === null || m < 33 || m > 96) return;
-    // keep the continuation compatible with the key, and say so when a note was moved
+    // Fold extreme register outliers by octave back into a singable range around the melody,
+    // then snap non-diatonic pitches into the key and disclose every adjustment.
     let fixed = m;
-    if (!scale.includes(pitchClass(m))) fixed = scale.includes(pitchClass(m - 1)) ? m - 1 : m + 1;
+    while (fixed > rangeHi && fixed - 12 >= rangeLo) fixed -= 12;
+    while (fixed < rangeLo && fixed + 12 <= rangeHi) fixed += 12;
+    if (!scale.includes(pitchClass(fixed))) fixed = scale.includes(pitchClass(fixed - 1)) ? fixed - 1 : fixed + 1;
     const name = midiToName(fixed, flats);
     if (fixed !== m) adjusted.push({ index: notes.length, from: String(n).slice(0, 6), to: name });
     notes.push(name);

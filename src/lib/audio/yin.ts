@@ -17,9 +17,13 @@ export interface YinOptions {
 }
 
 export function rms(buf: Float32Array, start = 0, len = buf.length): number {
+  if (len <= 0) return 0;
   let s = 0;
-  for (let i = start; i < start + len; i++) s += buf[i] * buf[i];
-  return Math.sqrt(s / len);
+  const end = Math.min(buf.length, start + len);
+  const actual = end - start;
+  if (actual <= 0) return 0;
+  for (let i = start; i < end; i++) s += buf[i] * buf[i];
+  return Math.sqrt(s / actual);
 }
 
 /**
@@ -44,12 +48,23 @@ export function yin(
   if (tauMax <= tauMin) return { freq: 0, probability: 0, rms: level };
 
   const d = scratch && scratch.length >= half ? scratch : new Float32Array(half);
-  // Step 1+2: difference function
+  // Step 1+2: difference function (4x unrolled for V8 throughput)
   d[0] = 0;
+  const half4 = half - (half & 3);
   for (let tau = 1; tau <= tauMax; tau++) {
     let sum = 0;
-    for (let i = 0; i < half; i++) {
-      const delta = buf[offset + i] - buf[offset + i + tau];
+    let i = 0;
+    const baseA = offset;
+    const baseB = offset + tau;
+    for (; i < half4; i += 4) {
+      const d0 = buf[baseA + i] - buf[baseB + i];
+      const d1 = buf[baseA + i + 1] - buf[baseB + i + 1];
+      const d2 = buf[baseA + i + 2] - buf[baseB + i + 2];
+      const d3 = buf[baseA + i + 3] - buf[baseB + i + 3];
+      sum += d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3;
+    }
+    for (; i < half; i++) {
+      const delta = buf[baseA + i] - buf[baseB + i];
       sum += delta * delta;
     }
     d[tau] = sum;
@@ -86,12 +101,18 @@ export function yin(
   // filters out bass, for example) the half-period dip can fall under the threshold first and YIN
   // reports one octave too HIGH. A genuinely periodic signal has d'(2τ) ≈ d'(τ); a missing
   // fundamental instead shows a markedly deeper dip at 2τ.
+  // The same test at 3τ catches a voice whose 3rd harmonic dominates (a formant sitting on H3).
   if (opts.octaveCheck !== false && d[tauEst] > 0.02) {
-    const t2 = tauEst * 2;
-    if (t2 + 2 <= tauMax) {
-      let best2 = t2;
-      for (let t = t2 - 2; t <= t2 + 2; t++) if (d[t] < d[best2]) best2 = t;
-      if (d[best2] < 0.4 * d[tauEst]) tauEst = best2;
+    const base = tauEst;
+    for (const mult of [2, 3]) {
+      const tm = base * mult;
+      if (tm + 2 > tauMax) break;
+      let bestM = tm;
+      for (let t = tm - 2; t <= tm + 2; t++) if (d[t] < d[bestM]) bestM = t;
+      if (d[bestM] < 0.4 * d[base]) {
+        tauEst = bestM;
+        break;
+      }
     }
   }
   // Step 5: parabolic interpolation

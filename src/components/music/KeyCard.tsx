@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { explainKey, keyPrefersFlats, relativeKey, scaleOf } from "@/lib/music/key";
 import { pcName } from "@/lib/music/notes";
 import type { DetectedNote, KeyCandidate, KeyEstimate } from "@/lib/music/types";
@@ -12,9 +12,9 @@ export function confidenceLabel(c: number) {
   return { text: "Tentative", color: "from-rose-400 to-amber-300", tone: "text-rose-300" };
 }
 
-// Validated (dataviz validator, dark surface #0e1124): in-key violet-500 / outside-key amber-600.
-const IN_KEY = "#8b5cf6";
-const OUT_KEY = "#d97706";
+// Theme-token chart colours (validated WCAG contrast on both dark & light cards).
+const IN_KEY = "rgb(var(--chart-in-key))";
+const OUT_KEY = "rgb(var(--chart-out-key))";
 
 function PitchHistogram({ hist, scalePcs, tonic, flats }: { hist: number[]; scalePcs: number[]; tonic: number; flats: boolean }) {
   const W = 300,
@@ -25,7 +25,7 @@ function PitchHistogram({ hist, scalePcs, tonic, flats }: { hist: number[]; scal
   return (
     <div>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="How long you hummed each note name. Notes in the key are violet, notes outside it are amber.">
-        <line x1={0} x2={W} y1={base + 0.5} y2={base + 0.5} stroke="rgba(255,255,255,0.12)" />
+        <line x1={0} x2={W} y1={base + 0.5} y2={base + 0.5} className="stroke-contrast/[0.15]" />
         {hist.map((v, pc) => {
           const inKey = scalePcs.includes(pc);
           const h = v > 0 ? Math.max(4, v * (base - 6)) : 0;
@@ -39,11 +39,11 @@ function PitchHistogram({ hist, scalePcs, tonic, flats }: { hist: number[]; scal
               {/* generous hit target for hover */}
               <rect x={pc * colW} y={0} width={colW} height={H} fill="transparent" />
               {h > 0 && <path d={`M${x},${base} V${y + r} Q${x},${y} ${x + r},${y} H${x + barW - r} Q${x + barW},${y} ${x + barW},${y + r} V${base} Z`} fill={inKey ? IN_KEY : OUT_KEY} />}
-              <text x={pc * colW + colW / 2} y={base + 12} fontSize={9} textAnchor="middle" fill={pc === tonic ? "#e2e8f0" : inKey ? "#94a3b8" : "#64748b"} fontWeight={pc === tonic ? 700 : 400}>
+              <text x={pc * colW + colW / 2} y={base + 12} fontSize={9} textAnchor="middle" className={pc === tonic ? "fill-slate-200" : inKey ? "fill-slate-400" : "fill-slate-500"} fontWeight={pc === tonic ? 700 : 400}>
                 {name}
               </text>
               {!inKey && v > 0 && (
-                <text x={pc * colW + colW / 2} y={base + 21} fontSize={8} textAnchor="middle" fill="#94a3b8">
+                <text x={pc * colW + colW / 2} y={base + 21} fontSize={8} textAnchor="middle" className="fill-slate-400">
                   ●
                 </text>
               )}
@@ -83,7 +83,7 @@ function PitchHistogram({ hist, scalePcs, tonic, flats }: { hist: number[]; scal
   );
 }
 
-export function KeyCard({
+export const KeyCard = memo(function KeyCard({
   estimate,
   notes,
   onChooseKey,
@@ -113,7 +113,7 @@ export function KeyCard({
               <span className="chip py-0.5 text-[10px]">Estimate</span>
             )}
           </div>
-          <div className="mt-1 font-display text-4xl font-bold tracking-tight text-white sm:text-5xl" data-testid="key-name">
+          <div className="mt-1 font-display text-4xl font-bold tracking-tight text-fg sm:text-5xl" data-testid="key-name">
             {pcName(best.tonic, flats)}
             <span className="ml-2 text-2xl font-semibold text-muse-300 sm:text-3xl">{best.mode}</span>
           </div>
@@ -137,14 +137,14 @@ export function KeyCard({
       </div>
 
       {!confirmed && (
-        <div className="h-2 overflow-hidden rounded-full bg-white/[0.06]" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(confidence * 100)} aria-label="Key confidence">
+        <div className="h-2 overflow-hidden rounded-full bg-contrast/[0.06]" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(confidence * 100)} aria-label="Key confidence">
           <div className={`h-full rounded-full bg-gradient-to-r ${conf.color} transition-all duration-700`} style={{ width: `${Math.round(confidence * 100)}%` }} />
         </div>
       )}
 
       <div className="flex flex-wrap gap-1.5" aria-label={`${best.name} scale`}>
         {scale.map((n, i) => (
-          <span key={n} className={`rounded-md px-2 py-1 font-mono text-xs ${i === 0 ? "bg-muse-500/25 text-muse-200" : "bg-white/[0.05] text-slate-300"}`}>
+          <span key={n} className={`rounded-md px-2 py-1 font-mono text-xs ${i === 0 ? "bg-muse-500/25 text-muse-200" : "bg-contrast/[0.05] text-slate-300"}`}>
             {n}
           </span>
         ))}
@@ -157,7 +157,7 @@ export function KeyCard({
         </div>
       )}
 
-      <details className="group rounded-xl border border-white/[0.06] bg-ink-900/50 px-3 py-2">
+      <details className="group rounded-xl border border-contrast/[0.06] bg-ink-900/50 px-3 py-2">
         <summary className="cursor-pointer select-none text-sm font-medium text-slate-200 marker:text-muse-300">Why {best.name}?</summary>
         <div className="mt-3 flex flex-col gap-3">
           <PitchHistogram hist={why.histogram} scalePcs={why.scalePcs} tonic={best.tonic} flats={flats} />
@@ -187,7 +187,7 @@ export function KeyCard({
                 key={a.name}
                 onClick={() => onChooseKey?.(a)}
                 disabled={!onChooseKey}
-                className="chip transition hover:border-muse-400/50 hover:text-white disabled:cursor-default"
+                className="chip transition hover:border-muse-400/50 hover:text-fg disabled:cursor-default"
                 title={`Profile correlation ${a.score.toFixed(2)} (best: ${best.score.toFixed(2)})`}
               >
                 Use {a.name}
@@ -198,4 +198,4 @@ export function KeyCard({
       </div>
     </div>
   );
-}
+});

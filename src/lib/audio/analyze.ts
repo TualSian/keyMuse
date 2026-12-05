@@ -14,6 +14,7 @@
 
 import { freqToMidiFloat, midiToName } from "../music/notes";
 import type { DetectedNote } from "../music/types";
+import { decimate, highPassFilter } from "./dsp";
 import { rms, yin } from "./yin";
 
 export interface AnalysisResult {
@@ -22,6 +23,12 @@ export interface AnalysisResult {
   tempo: number | null;
   voicedRatio: number;
   peakLevel: number;
+  /** 0..1 duration-weighted average pitch-detection confidence across detected notes */
+  overallConfidence: number;
+  /** estimated signal-to-noise ratio in dB (loud 95th percentile vs quiet 10th percentile) */
+  snrDb: number;
+  /** number of digital-zero capture dropouts repaired prior to analysis */
+  dropoutCount: number;
   /** framewise pitch track (tuning-corrected MIDI float, or null when unvoiced) */
   track: { t: number; midi: number | null }[];
   warning?: string;
@@ -82,17 +89,6 @@ interface Seg {
   q: number; // quantised MIDI
   artic: boolean; // starts at an articulation boundary (run start or energy valley)
   stable: number; // number of stable (non-glide) frames supporting this pitch
-}
-
-function decimate(samples: Float32Array, factor: number): Float32Array {
-  if (factor <= 1) return samples;
-  const out = new Float32Array(Math.floor(samples.length / factor));
-  for (let i = 0; i < out.length; i++) {
-    let s = 0;
-    for (let j = 0; j < factor; j++) s += samples[i * factor + j];
-    out[i] = s / factor;
-  }
-  return out;
 }
 
 function median(values: number[]): number {
@@ -199,19 +195,33 @@ function slopeAt(s: (number | null)[], i: number, a: number, b: number): number 
 
 export function analyzeMelody(rawInput: Float32Array, inputRate: number, overrides: Partial<AnalysisParams> = {}): AnalysisResult {
   const P: AnalysisParams = { ...ANALYSIS, ...overrides };
-  const input = concealDropouts(rawInput, inputRate).samples;
+  // Repair exact digital-zero dropouts BEFORE filtering so zero-runs remain intact for detection.
+  const { samples: repaired, concealed: dropoutCount } = concealDropouts(rawInput, inputRate);
+  let peak = 0;
+  for (let i = 0; i < repaired.length; i++) peak = Math.max(peak, Math.abs(repaired[i]));
+
+  // Anti-aliased decimation to ~16 kHz, then 6th-order Butterworth HPF (72 Hz) to strip DC offset,
+  // mains hum (50/60 Hz) and room rumble with 3x lower cost and tighter numerical conditioning.
   const factor = Math.max(1, Math.floor(inputRate / 16000));
-  const samples = decimate(input, factor);
   const sr = inputRate / factor;
+  const samples = highPassFilter(decimate(repaired, inputRate, factor), sr, 72);
   const win = 1024;
   const hop = Math.max(1, Math.round(sr * P.hopSeconds));
   const frameDur = hop / sr;
   const envHalf = Math.round(sr * 0.01); // 20 ms energy window
   const scratch = new Float32Array(win / 2);
 
-  let peak = 0;
-  for (let i = 0; i < input.length; i++) peak = Math.max(peak, Math.abs(input[i]));
-  const empty: AnalysisResult = { notes: [], tuningOffsetCents: 0, tempo: null, voicedRatio: 0, peakLevel: peak, track: [] };
+  const empty: AnalysisResult = {
+    notes: [],
+    tuningOffsetCents: 0,
+    tempo: null,
+    voicedRatio: 0,
+    peakLevel: peak,
+    overallConfidence: 0,
+    snrDb: 0,
+    dropoutCount,
+    track: [],
+  };
 
   // ---- 1+2. framewise pitch, periodicity and short-window energy ----
   const raw: (number | null)[] = [];
@@ -236,6 +246,7 @@ export function analyzeMelody(rawInput: Float32Array, inputRate: number, overrid
   const loud = percentile(env, 0.95);
   if (loud < 0.002) return { ...empty, warning: "We barely heard anything — check your microphone and hum a little louder." };
   const quiet = percentile(env, 0.1);
+  const snrDb = Math.round(20 * Math.log10(loud / Math.max(quiet, 1e-5)) * 10) / 10;
   const gate = Math.max(0.0012, loud * 0.1, Math.min(quiet * 2.5, loud * 0.3));
   const voiced = raw.map((m, i) => m !== null && prob[i] >= P.minProbability && env[i] >= gate);
 
@@ -473,12 +484,23 @@ export function analyzeMelody(rawInput: Float32Array, inputRate: number, overrid
   if (notes.length === 0) warning = "No stable notes were found. Try holding each note a little longer.";
   else if (notes.length < 4) warning = "Only a few notes were detected — a longer phrase gives better key and chord results.";
 
+  let totalDur = 0;
+  let weightedConf = 0;
+  for (const nt of notes) {
+    totalDur += nt.duration;
+    weightedConf += nt.confidence * nt.duration;
+  }
+  const overallConfidence = totalDur > 0 ? Math.round((weightedConf / totalDur) * 100) / 100 : 0;
+
   return {
     notes,
     tuningOffsetCents: Math.round(offset * 100),
     tempo,
     voicedRatio,
     peakLevel: peak,
+    overallConfidence,
+    snrDb,
+    dropoutCount,
     track: times.map((t, i) => ({ t, midi: c[i] === null ? null : (c[i] as number) - offset })),
     warning,
   };

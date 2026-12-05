@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { analyzeMelody } from "@/lib/audio/analyze";
+import { prepareLiveFrame } from "@/lib/audio/dsp";
 import { audioContextRunning, getAudioContext, MicError, openMic, startRecorder, stopStream, type RecorderHandle } from "@/lib/audio/engine";
 import { yin } from "@/lib/audio/yin";
 import { estimateKey } from "@/lib/music/key";
@@ -18,10 +19,13 @@ export function HumRecorder({ autoStart = false, onAnalyzed }: { autoStart?: boo
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
-  const [elapsed, setElapsed] = useState(0);
   const [liveNote, setLiveNote] = useState<string | null>(null);
   const [liveTrail, setLiveTrail] = useState<string[]>([]);
-  const [level, setLevel] = useState(0);
+  // per-frame visuals are written straight to the DOM (no React re-render every animation frame)
+  const micRef = useRef<HTMLButtonElement>(null);
+  const elapsedRef = useRef<HTMLSpanElement>(null);
+  const progressRef = useRef<HTMLDivElement>(null);
+  const levelRef = useRef<HTMLSpanElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recRef = useRef<RecorderHandle | null>(null);
@@ -41,22 +45,38 @@ export function HumRecorder({ autoStart = false, onAnalyzed }: { autoStart?: boo
     if (!rec || !canvas) return;
     const analyser = rec.analyser;
     const buf = new Float32Array(analyser.fftSize);
+    const decBuf = new Float32Array(analyser.fftSize);
     const scratch = new Float32Array(analyser.fftSize / 2);
     const ctx2d = canvas.getContext("2d")!;
     const bars: number[] = [];
     let frame = 0;
-    let lastNote: string | null = null;
+    let lastTrailNote: string | null = null;
+    let shownNote: string | null = null;
+
+    const readWaveColours = () => {
+      const cs = getComputedStyle(document.documentElement);
+      const m4 = cs.getPropertyValue("--muse-400").trim() || "167 139 250";
+      const g3 = cs.getPropertyValue("--glow-300").trim() || "103 232 249";
+      return { start: `rgb(${m4} / 0.25)`, mid: `rgb(${m4})`, end: `rgb(${g3})` };
+    };
+    const waveCols = readWaveColours();
 
     const tick = () => {
       analyser.getFloatTimeDomainData(buf);
       let sum = 0;
-      for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+      let peak = 0;
+      for (let i = 0; i < buf.length; i++) {
+        const v = buf[i];
+        sum += v * v;
+        const a = Math.abs(v);
+        if (a > peak) peak = a;
+      }
       const rms = Math.sqrt(sum / buf.length);
       bars.push(Math.min(1, rms * 9));
       const dpr = window.devicePixelRatio || 1;
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
-      if (canvas.width !== w * dpr) {
+      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
         canvas.width = w * dpr;
         canvas.height = h * dpr;
       }
@@ -65,9 +85,9 @@ export function HumRecorder({ autoStart = false, onAnalyzed }: { autoStart?: boo
       ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx2d.clearRect(0, 0, w, h);
       const grad = ctx2d.createLinearGradient(0, 0, w, 0);
-      grad.addColorStop(0, "rgba(139,92,246,0.25)");
-      grad.addColorStop(0.7, "#a78bfa");
-      grad.addColorStop(1, "#22d3ee");
+      grad.addColorStop(0, waveCols.start);
+      grad.addColorStop(0.7, waveCols.mid);
+      grad.addColorStop(1, waveCols.end);
       ctx2d.fillStyle = grad;
       bars.forEach((b, i) => {
         const bh = Math.max(2, b * h * 0.9);
@@ -77,30 +97,41 @@ export function HumRecorder({ autoStart = false, onAnalyzed }: { autoStart?: boo
         ctx2d.fill();
       });
 
-      // live pitch (every other frame to save CPU)
+      // live pitch (every other frame, decimated to ~16 kHz to keep UI fluid)
       if (frame++ % 2 === 0) {
-        setLevel(rms);
-        const r = yin(buf, rec.sampleRate, { minFreq: 70, maxFreq: 1100, threshold: 0.12 }, 0, buf.length, scratch);
-        if (r.freq > 0 && r.probability > 0.85 && rms > 0.01) {
+        if (micRef.current) micRef.current.style.transform = `scale(${1 + Math.min(0.12, rms * 1.5)})`;
+        if (levelRef.current) {
+          levelRef.current.textContent = peak > 0.95 ? "Too loud" : rms > 0.012 ? "Good level" : "Listening…";
+        }
+        const prep = prepareLiveFrame(buf, rec.sampleRate, 16000, decBuf);
+        const r = yin(prep.buf, prep.sr, { minFreq: 70, maxFreq: 1100, threshold: 0.12 }, 0, prep.len, scratch);
+        if (r.freq > 0 && r.probability > 0.85 && rms > 0.008) {
           const hist = historyRef.current;
           hist.push(freqToMidiFloat(r.freq));
           if (hist.length > 5) hist.shift();
           const sorted = [...hist].sort((a, b) => a - b);
           const name = midiToName(sorted[Math.floor(sorted.length / 2)]);
           if (hist.length >= 3) {
-            setLiveNote(name);
-            if (name !== lastNote) {
-              lastNote = name;
+            if (name !== shownNote) {
+              shownNote = name;
+              setLiveNote(name);
+            }
+            if (name !== lastTrailNote) {
+              lastTrailNote = name;
               setLiveTrail((t) => [...t.slice(-11), name]);
             }
           }
         } else {
           historyRef.current = [];
-          setLiveNote(null);
-          lastNote = null;
+          if (shownNote !== null) {
+            shownNote = null;
+            setLiveNote(null);
+          }
+          lastTrailNote = null;
         }
         const e = rec.elapsed();
-        setElapsed(e);
+        if (elapsedRef.current) elapsedRef.current.textContent = e.toFixed(1);
+        if (progressRef.current) progressRef.current.style.width = `${Math.min(100, (e / MAX_SECONDS) * 100)}%`;
         if (e >= MAX_SECONDS) {
           stopRef.current();
           return;
@@ -116,13 +147,17 @@ export function HumRecorder({ autoStart = false, onAnalyzed }: { autoStart?: boo
     setWarning(null);
     setLiveTrail([]);
     setLiveNote(null);
-    setElapsed(0);
     setPhase("requesting");
     try {
       getAudioContext(); // create/resume synchronously inside the user gesture (required on iOS)
       const stream = await openMic();
       streamRef.current = stream;
-      recRef.current = await startRecorder(stream);
+      recRef.current = await startRecorder(stream, {
+        onStreamEnded: () => {
+          stopRef.current();
+          setWarning("Microphone disconnected — analysed what was recorded so far.");
+        },
+      });
       setPhase("recording");
       requestAnimationFrame(drawLoop);
     } catch (e) {
@@ -169,6 +204,8 @@ export function HumRecorder({ autoStart = false, onAnalyzed }: { autoStart?: boo
           key,
           tempo: res.tempo,
           tuningOffsetCents: res.tuningOffsetCents,
+          analysisConfidence: res.overallConfidence,
+          voicedRatio: res.voicedRatio,
           title: key ? `Idea in ${key.best.name}` : "Untitled idea",
         };
         setMelody(melody, { samples, sampleRate });
@@ -231,10 +268,11 @@ export function HumRecorder({ autoStart = false, onAnalyzed }: { autoStart?: boo
             className={`relative grid h-24 w-24 place-items-center rounded-full text-white shadow-2xl transition-all duration-200 active:scale-95 disabled:opacity-70 sm:h-28 sm:w-28 ${
               recording ? "bg-gradient-to-br from-rose-500 to-rose-600 shadow-rose-600/40" : "bg-gradient-to-br from-muse-500 to-muse-700 shadow-muse-700/50 hover:scale-105"
             }`}
-            style={recording ? { transform: `scale(${1 + Math.min(0.12, level * 1.5)})` } : undefined}
+            ref={micRef}
+            style={recording ? undefined : { transform: "none" }}
           >
             {phase === "analyzing" || phase === "requesting" ? (
-              <span className="h-8 w-8 animate-spin rounded-full border-[3px] border-white/30 border-t-white" />
+              <span className="h-8 w-8 animate-spin rounded-full border-[3px] border-contrast/30 border-t-white" />
             ) : recording ? (
               <IconStop size={34} />
             ) : (
@@ -244,13 +282,13 @@ export function HumRecorder({ autoStart = false, onAnalyzed }: { autoStart?: boo
         </div>
 
         <div className="text-center" aria-live="polite">
-          <div className="font-display text-xl font-semibold text-white" data-testid="recorder-status">
+          <div className="font-display text-xl font-semibold text-fg" data-testid="recorder-status">
             {phase === "requesting" && "Waiting for microphone permission…"}
             {phase === "analyzing" && "Analysing your melody…"}
             {recording && (
               <span className="inline-flex items-center gap-2">
                 <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-rose-500" />
-                Recording · {elapsed.toFixed(1)}s
+                Recording · <span ref={elapsedRef}>0.0</span>s
               </span>
             )}
             {(phase === "idle" || phase === "error") && "Tap to start humming"}
@@ -260,21 +298,26 @@ export function HumRecorder({ autoStart = false, onAnalyzed }: { autoStart?: boo
           </p>
         </div>
 
-        <div className="relative h-20 w-full max-w-2xl overflow-hidden rounded-xl border border-white/[0.06] bg-ink-950/70">
+        <div className="relative h-20 w-full max-w-2xl overflow-hidden rounded-xl border border-contrast/[0.06] bg-ink-950/70">
           <canvas ref={canvasRef} className="h-full w-full" />
           {!recording && <div className="absolute inset-0 grid place-items-center text-xs text-slate-600">Live waveform appears here</div>}
           {recording && (
-            <div className="absolute right-3 top-2 rounded-lg bg-ink-900/80 px-2.5 py-1 font-mono text-lg font-bold text-white">
-              {liveNote ?? <span className="text-slate-600">—</span>}
-            </div>
+            <>
+              <span ref={levelRef} className="absolute left-3 top-2 rounded-md bg-ink-900/80 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+                Listening…
+              </span>
+              <div className="absolute right-3 top-2 rounded-lg bg-ink-900/80 px-2.5 py-1 font-mono text-lg font-bold text-fg">
+                {liveNote ?? <span className="text-slate-600">—</span>}
+              </div>
+            </>
           )}
-          {recording && <div className="absolute bottom-0 left-0 h-0.5 bg-rose-500/80 transition-all" style={{ width: `${(elapsed / MAX_SECONDS) * 100}%` }} />}
+          {recording && <div ref={progressRef} className="absolute bottom-0 left-0 h-0.5 bg-rose-500/80 transition-all" style={{ width: "0%" }} />}
         </div>
 
         {recording && liveTrail.length > 0 && (
           <div className="flex max-w-2xl flex-wrap justify-center gap-1.5">
             {liveTrail.map((n, i) => (
-              <span key={i} className="animate-fadeUp rounded-md bg-white/[0.06] px-2 py-0.5 font-mono text-xs text-slate-300">
+              <span key={i} className="animate-fadeUp rounded-md bg-contrast/[0.06] px-2 py-0.5 font-mono text-xs text-slate-300">
                 {n}
               </span>
             ))}

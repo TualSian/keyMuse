@@ -233,6 +233,9 @@ const OPEN_SHAPES: Record<string, number[]> = {
   Am: [-1, 0, 2, 2, 1, 0],
   Dm: [-1, -1, 0, 2, 3, 1],
   Em: [0, 2, 2, 0, 0, 0],
+  E5: [0, 2, 2, -1, -1, -1],
+  A5: [-1, 0, 2, 2, -1, -1],
+  D5: [-1, -1, 0, 2, 3, -1],
   C7: [-1, 3, 2, 3, 1, 0],
   D7: [-1, -1, 0, 2, 1, 2],
   E7: [0, 2, 0, 1, 0, 0],
@@ -240,6 +243,7 @@ const OPEN_SHAPES: Record<string, number[]> = {
   A7: [-1, 0, 2, 0, 2, 0],
   B7: [-1, 2, 1, 2, 0, 2],
   Am7: [-1, 0, 2, 0, 1, 0],
+  Bm7: [-1, 2, 0, 2, 0, 2],
   Em7: [0, 2, 0, 0, 0, 0],
   Dm7: [-1, -1, 0, 2, 1, 1],
   Cmaj7: [-1, 3, 2, 0, 0, 0],
@@ -253,8 +257,26 @@ const OPEN_SHAPES: Record<string, number[]> = {
   Dsus2: [-1, -1, 0, 2, 3, 0],
   Dsus4: [-1, -1, 0, 2, 3, 3],
   Esus4: [0, 2, 2, 2, 0, 0],
+  A7sus4: [-1, 0, 2, 0, 3, 0],
+  D7sus4: [-1, -1, 0, 2, 1, 3],
+  E7sus4: [0, 2, 0, 2, 0, 0],
   Cadd9: [-1, 3, 2, 0, 3, 0],
+  Gadd9: [3, 2, 0, 2, 0, 3],
+  Eadd9: [0, 2, 4, 1, 0, 0],
+  Aadd9: [-1, 0, 2, 4, 2, 0],
   Amadd9: [-1, 0, 2, 4, 1, 0],
+  C6: [-1, 3, 2, 2, 1, 0],
+  G6: [3, 2, 0, 0, 0, 0],
+  A6: [-1, 0, 2, 2, 2, 2],
+  E6: [0, 2, 2, 1, 2, 0],
+  Am6: [-1, 0, 2, 2, 1, 2],
+  Dm6: [-1, -1, 0, 2, 0, 1],
+  Em6: [0, 2, 2, 0, 2, 0],
+  E9: [0, 2, 0, 1, 0, 2],
+  A9: [-1, 0, 2, 4, 2, 3],
+  C9: [-1, 3, 2, 3, 3, -1],
+  Em7b5: [0, 1, 2, 0, 3, 0],
+  Am7b5: [-1, 0, 1, 0, 1, -1],
 };
 
 // Movable shapes relative to the barre fret.
@@ -286,7 +308,6 @@ const A_SHAPES: Record<string, number[]> = {
   m6: [-1, 0, 2, 2, 1, 2],
   add9: [-1, 0, 2, 4, 2, 0],
   madd9: [-1, 0, 2, 4, 1, 0],
-  "9": [-1, 0, 2, 0, 2, 2],
   mmaj7: [-1, 0, 2, 1, 1, 0],
 };
 const FALLBACK_QUALITY: Record<string, string> = { add9: "", madd9: "m", "6": "", "9": "7", m6: "m", mmaj7: "m", aug: "", "7sus4": "sus4" };
@@ -337,9 +358,13 @@ export function guitarVoicing(symbol: string): GuitarVoicing | null {
     const eFret = (chord.root - 4 + 12) % 12;
     const aFret = (chord.root - 9 + 12) % 12;
     const pick = (q: string): number[] | null => {
+      if (q === "9" && aFret >= 1) {
+        // Movable C9-family shape: root on A string, M3 on D (f-1), b7 on G (f), 9 on B (f)
+        return [-1, aFret, aFret - 1, aFret, aFret, -1];
+      }
       const opts: { shape: number[]; fret: number }[] = [];
-      if (E_SHAPES[q]) opts.push({ shape: E_SHAPES[q], fret: eFret === 0 ? 12 : eFret });
-      if (A_SHAPES[q]) opts.push({ shape: A_SHAPES[q], fret: aFret === 0 ? 12 : aFret });
+      if (E_SHAPES[q]) opts.push({ shape: E_SHAPES[q], fret: eFret });
+      if (A_SHAPES[q]) opts.push({ shape: A_SHAPES[q], fret: aFret });
       if (!opts.length) return null;
       opts.sort((a, b) => a.fret - b.fret);
       const { shape, fret } = opts[0];
@@ -368,39 +393,191 @@ export function pianoVoicing(symbol: string): number[] {
 }
 
 /** Human-readable piano voicing, e.g. "Bb3 D4 F4". */
-export function pianoVoicingNames(symbol: string): string {
+export function pianoVoicingNames(symbol: string, midis?: number[]): string {
   const flats = /^[A-G]b/.test(symbol.trim());
-  return pianoVoicing(symbol)
+  return (midis ?? pianoVoicing(symbol))
     .map((m) => midiToName(m, flats))
     .join(" ");
 }
 
+/** Generate close-position inversions of a chord around a comfortable piano center (MIDI 57–79). */
+function pianoInversions(symbol: string): number[][] {
+  const chord = parseChord(symbol);
+  if (!chord) return [[]];
+  const base = QUALITY_INTERVALS[chord.quality];
+  const n = base.length;
+  const candidates: number[][] = [];
+  for (let oct = 48; oct <= 72; oct += 12) {
+    const root = oct + chord.root;
+    for (let inv = 0; inv < n; inv++) {
+      const tones = base.map((iv, k) => root + iv + (k < inv ? 12 : 0)).sort((a, b) => a - b);
+      // Keep the upper voicing within a natural middle-keyboard range (F3–G5)
+      if (tones[0] < 53 || tones[tones.length - 1] > 79) continue;
+      if (chord.bass !== null) {
+        let bass = 48 + chord.bass;
+        while (bass >= tones[0]) bass -= 12;
+        while (tones[0] - bass > 19) bass += 12;
+        candidates.push([bass, ...tones]);
+      } else {
+        candidates.push(tones);
+      }
+    }
+  }
+  return candidates.length ? candidates : [pianoVoicing(symbol)];
+}
+
+/** Voice-leading distance between two piano voicings (total semitone motion + register drift). */
+function voicingDistance(a: number[], b: number[]): number {
+  if (!a.length || !b.length) return 0;
+  // Compare upper voices (greedy/sorted voice motion rewards stationary common tones = 0 cost)
+  let sum = 0;
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const x = a[Math.min(i, a.length - 1)];
+    const y = b[Math.min(i, b.length - 1)];
+    // Check if y is a common tone anywhere in a
+    const common = a.includes(y);
+    sum += common ? 0 : Math.abs(x - y);
+  }
+  return sum;
+}
+
+/**
+ * Smoothly voice-lead a sequence of chords on the piano using Viterbi dynamic programming:
+ * keeps common tones stationary and moves remaining voices by the smallest possible steps
+ * around middle C–G5 (MIDI 64 center), while preserving slash-chord bass notes.
+ */
+export function voiceLeadPianoProgression(chords: string[]): number[][] {
+  if (!chords.length) return [];
+  const CENTER = 64; // E4
+  const cands = chords.map((c) => pianoInversions(c));
+  const centerPenalty = (v: number[]) => {
+    if (!v.length) return 0;
+    const mean = v.reduce((s, x) => s + x, 0) / v.length;
+    return 0.18 * Math.abs(mean - CENTER);
+  };
+  let cost = cands[0].map((v, idx) => centerPenalty(v) + (idx === 0 ? 0 : 0.4));
+  const back: number[][] = [];
+  for (let i = 1; i < chords.length; i++) {
+    const next: number[] = [];
+    const ptr: number[] = [];
+    cands[i].forEach((v) => {
+      let best = Infinity;
+      let arg = 0;
+      cands[i - 1].forEach((prev, pi) => {
+        const d = cost[pi] + voicingDistance(prev, v);
+        if (d < best) {
+          best = d;
+          arg = pi;
+        }
+      });
+      next.push(best + centerPenalty(v));
+      ptr.push(arg);
+    });
+    cost = next;
+    back.push(ptr);
+  }
+  let idx = cost.indexOf(Math.min(...cost));
+  const out: number[][] = [cands[chords.length - 1][idx]];
+  for (let i = back.length - 1; i >= 0; i--) {
+    idx = back[i][idx];
+    out.unshift(cands[i][idx]);
+  }
+  return out;
+}
+
 // ---------- Rule-based harmonisation ----------
 
-export function splitMelody(notes: DetectedNote[], parts: number): DetectedNote[][] {
-  if (!notes.length) return [];
+/**
+ * Which of `parts` evenly spaced chords sounds under each note (by the note's midpoint).
+ * This single mapping is shared by harmonisation, playback, the vocal harmoniser and MIDI export.
+ */
+export function noteChordIndices(notes: DetectedNote[], parts: number): number[] {
+  if (!notes.length || parts < 1) return [];
   const start = notes[0].start;
   const end = notes[notes.length - 1].start + notes[notes.length - 1].duration;
   const span = Math.max(0.001, end - start);
+  return notes.map((n) => Math.min(parts - 1, Math.max(0, Math.floor(((n.start + n.duration / 2 - start) / span) * parts))));
+}
+
+/** Time span (seconds, recording time base) of each chord when spread evenly over the melody. */
+export function chordSegments(notes: DetectedNote[], chords: string[]): { chord: string; start: number; end: number }[] {
+  if (!notes.length || !chords.length) return [];
+  const start = notes[0].start;
+  const end = notes[notes.length - 1].start + notes[notes.length - 1].duration;
+  const per = (end - start) / chords.length;
+  return chords.map((chord, i) => ({ chord, start: start + i * per, end: start + (i + 1) * per }));
+}
+
+export function splitMelody(notes: DetectedNote[], parts: number): DetectedNote[][] {
+  if (!notes.length) return [];
   const chunks: DetectedNote[][] = Array.from({ length: parts }, () => []);
-  for (const n of notes) {
-    const mid = n.start + n.duration / 2;
-    const idx = Math.min(parts - 1, Math.floor(((mid - start) / span) * parts));
-    chunks[idx].push(n);
-  }
+  noteChordIndices(notes, parts).forEach((idx, i) => chunks[idx].push(notes[i]));
   return chunks;
 }
 
-function coverage(chunk: DetectedNote[], pcs: number[]): number | null {
-  if (!chunk.length) return null;
-  let total = 0,
-    hit = 0;
-  for (const n of chunk) {
-    const w = Math.max(0.05, n.duration);
-    total += w;
-    if (pcs.includes(pitchClass(n.midi))) hit += w;
+// ---------- Guitar fingering ----------
+
+export interface Fingering {
+  /** per string (low E → high e): finger 1–4, or null for open / muted strings */
+  fingers: (number | null)[];
+  barre: { fret: number; from: number; to: number } | null;
+}
+
+/**
+ * Suggested fretting-hand fingers for a shape: an index-finger barre when the lowest fret is
+ * shared by several strings including the lowest fretted one and the shape needs more than four
+ * fingers; otherwise fingers follow fret order (1 = index … 4 = pinky).
+ */
+export function guitarFingering(frets: number[]): Fingering {
+  const fingers: (number | null)[] = frets.map(() => null);
+  const pressed = frets.map((f, s) => ({ f, s })).filter((x) => x.f > 0);
+  if (!pressed.length) return { fingers, barre: null };
+  const minFret = Math.min(...pressed.map((p) => p.f));
+  const atMin = pressed.filter((p) => p.f === minFret);
+  const lowestPressed = pressed[0].s;
+  let barre: Fingering["barre"] = null;
+  let rest = pressed;
+  let prev = 0;
+  if (atMin.length >= 2 && pressed.length > 4 && atMin[0].s === lowestPressed) {
+    barre = { fret: minFret, from: atMin[0].s, to: atMin[atMin.length - 1].s };
+    for (const p of atMin) fingers[p.s] = 1;
+    rest = pressed.filter((p) => p.f !== minFret);
+    prev = 1;
   }
-  return hit / total;
+  for (const p of [...rest].sort((a, b) => a.f - b.f || a.s - b.s)) {
+    prev = Math.min(4, Math.max(prev + 1, p.f - minFret + 1));
+    fingers[p.s] = prev;
+  }
+  return { fingers, barre };
+}
+
+/** The actual pitches a guitar shape sounds (low → high), for strummed playback. */
+export function guitarVoicingMidi(frets: number[]): number[] {
+  return frets.flatMap((f, s) => (f < 0 ? [] : [OPEN_STRING_MIDI[s] + f]));
+}
+
+/** Fret string like "x32010" (frets above 9 in brackets). */
+export function fretString(frets: number[]): string {
+  return frets.map((f) => (f < 0 ? "x" : f > 9 ? `(${f})` : String(f))).join("");
+}
+
+/** Score a chunk of melody notes against a candidate chord: chord-tone coverage minus avoid-note clashes. */
+function harmonicCompatibility(chunk: DetectedNote[], pcs: number[]): number | null {
+  if (!chunk.length) return null;
+  let total = 0;
+  let hit = 0;
+  let clash = 0;
+  chunk.forEach((n, idx) => {
+    const pc = pitchClass(n.midi);
+    // Give slightly more weight to the opening note of the segment (accented harmonic change).
+    const w = Math.max(0.05, n.duration) * (idx === 0 ? 1.15 : 1);
+    total += w;
+    if (pcs.includes(pc)) hit += w;
+    // Penalise sustained melody notes a minor 2nd above a chord tone (classic avoid-note clash, e.g. F over E).
+    else if (pcs.some((c) => (pc - c + 12) % 12 === 1)) clash += w;
+  });
+  return hit / total - 0.18 * (clash / total);
 }
 
 /** Fraction (0..1) of melody duration that are chord tones under the progression. */
@@ -411,12 +588,16 @@ export function progressionFit(notes: DetectedNote[], chords: string[]): number 
     count = 0;
   chunks.forEach((c, i) => {
     const parsed = parseChord(chords[i]);
-    if (!parsed) return;
-    const cov = coverage(c, parsed.pcs);
-    if (cov !== null) {
-      sum += cov;
-      count++;
+    if (!parsed || !c.length) return;
+    let total = 0,
+      hit = 0;
+    for (const n of c) {
+      const w = Math.max(0.05, n.duration);
+      total += w;
+      if (parsed.pcs.includes(pitchClass(n.midi))) hit += w;
     }
+    sum += hit / total;
+    count++;
   });
   return count ? sum / count : 0;
 }
@@ -499,7 +680,7 @@ export function melodyMatchedProgression(notes: DetectedNote[], tonic: number, m
   const fn = FUNCTION[mode];
 
   const emit = (j: number, c: Candidate) => {
-    let s = coverage(chunks[j], c.pcs) ?? 0.5;
+    let s = harmonicCompatibility(chunks[j], c.pcs) ?? 0.5;
     s -= c.penalty;
     if (j === 0 && c.degree === 0) s += 0.25; // establish the key first
     if (j === parts - 1 && c.degree === 0) s += 0.2;

@@ -2,22 +2,21 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useMemo, useState } from "react";
-import { useApp } from "@/components/AppProvider";
+import { Suspense, useMemo } from "react";
+import { selectionFor, useApp } from "@/components/AppProvider";
+import { ArrangementPanel } from "@/components/arrangement/ArrangementPanel";
 import { HumRecorder } from "@/components/HumRecorder";
 import { IconArrowRight, IconSparkles } from "@/components/icons";
 import { KeyCard } from "@/components/music/KeyCard";
 import { MelodyPanel } from "@/components/music/MelodyPanel";
 import { ProgressionCard } from "@/components/music/ProgressionCard";
-import { InstrumentToggle } from "@/components/ui";
 import { suggestProgressions } from "@/lib/music/chords";
 import type { KeyCandidate } from "@/lib/music/types";
 
 function AnalyzeInner() {
   const params = useSearchParams();
   const router = useRouter();
-  const { melody, updateMelody } = useApp();
-  const [instrument, setInstrument] = useState<"guitar" | "piano">("guitar");
+  const { melody, updateMelody, arrangement, selectProgression, clearCurrent } = useApp();
 
   const progressions = useMemo(() => {
     if (!melody?.key) return [];
@@ -48,7 +47,7 @@ function AnalyzeInner() {
     <div className="flex flex-col gap-6">
       <header className="flex flex-col gap-1">
         <span className="label text-muse-300">Step 1 · Hum → Detect</span>
-        <h1 className="font-display text-3xl font-bold tracking-tight text-white sm:text-4xl">Hum Analyzer</h1>
+        <h1 className="font-display text-3xl font-bold tracking-tight text-fg sm:text-4xl">Hum Analyzer</h1>
         <p className="max-w-2xl text-slate-400">Your audio is analysed right here in the browser — pitch detection never leaves your device.</p>
       </header>
 
@@ -57,8 +56,11 @@ function AnalyzeInner() {
       {melody && melody.key && (
         <>
           <div className="grid gap-6 lg:grid-cols-5">
-            <div className="min-w-0 lg:col-span-3">
-              <MelodyPanel melody={melody} />
+            <div className="flex min-w-0 flex-col gap-2 lg:col-span-3">
+              <MelodyPanel melody={melody} editable />
+              <button onClick={clearCurrent} className="self-start text-xs text-slate-400 underline-offset-4 hover:text-fg hover:underline" data-testid="start-over">
+                Start over (clear this analysis — it stays in Recent melodies)
+              </button>
             </div>
             <div className="min-w-0 lg:col-span-2">
               <KeyCard estimate={melody.key} notes={melody.notes} onChooseKey={chooseKey} onConfirm={confirmKey} />
@@ -75,13 +77,21 @@ function AnalyzeInner() {
                   Tap any chord to hear it.
                 </p>
               </div>
-              <InstrumentToggle value={instrument} onChange={setInstrument} />
             </div>
             <div className="grid gap-4 lg:grid-cols-3">
               {progressions.map((p, i) => (
-                <ProgressionCard key={p.name} prog={p} notes={melody.notes} index={i} instrument={instrument} />
+                <ProgressionCard
+                  key={p.name}
+                  prog={p}
+                  notes={melody.notes}
+                  index={i}
+                  arrangement={arrangement}
+                  selected={selectionFor(melody, progressions[0])?.chords.join() === p.chords.join()}
+                  onSelect={() => selectProgression({ name: p.name, chords: p.chords, source: "theory" })}
+                />
               ))}
             </div>
+            {progressions[0] && <ArrangementPanel melody={melody} fallback={{ name: progressions[0].name, chords: progressions[0].chords, source: "theory" }} />}
           </section>
 
           <div className="card card-pad flex flex-col items-start justify-between gap-4 border-muse-400/20 bg-gradient-to-r from-muse-700/20 via-ink-850/70 to-glow-500/10 sm:flex-row sm:items-center">
@@ -90,7 +100,7 @@ function AnalyzeInner() {
                 <IconSparkles />
               </span>
               <div>
-                <h3 className="font-display text-lg font-semibold text-white">Take it further with Gemini</h3>
+                <h3 className="font-display text-lg font-semibold text-fg">Take it further with Gemini</h3>
                 <p className="text-sm text-slate-400">Get AI harmonisations, continue your melody, ask theory questions and build a practice plan.</p>
               </div>
             </div>

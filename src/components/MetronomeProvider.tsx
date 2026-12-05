@@ -10,10 +10,14 @@ import { Metronome } from "@/lib/audio/metronome";
 interface MetronomeState {
   bpm: number;
   beatsPerBar: 3 | 4;
+  volume: number;
+  accentFirst: boolean;
   running: boolean;
   beat: number;
   setBpm: (b: number) => void;
   setBeatsPerBar: (b: 3 | 4) => void;
+  setVolume: (v: number) => void;
+  setAccentFirst: (a: boolean) => void;
   start: () => void;
   stop: () => void;
   toggle: () => void;
@@ -31,6 +35,8 @@ export function MetronomeProvider({ children }: { children: React.ReactNode }) {
   const metroRef = useRef<Metronome | null>(null);
   const [bpm, setBpmState] = useState(90);
   const [beatsPerBar, setBeatsState] = useState<3 | 4>(4);
+  const [volume, setVolumeState] = useState(0.85);
+  const [accentFirst, setAccentState] = useState(true);
   const [running, setRunning] = useState(false);
   const [beat, setBeat] = useState(-1);
 
@@ -48,7 +54,7 @@ export function MetronomeProvider({ children }: { children: React.ReactNode }) {
     return metroRef.current;
   }, []);
 
-  useEffect(() => () => metroRef.current?.stop(), []);
+  useEffect(() => () => metroRef.current?.dispose(), []);
 
   const value = useMemo<MetronomeState>(() => {
     const start = () => {
@@ -66,6 +72,8 @@ export function MetronomeProvider({ children }: { children: React.ReactNode }) {
     return {
       bpm,
       beatsPerBar,
+      volume,
+      accentFirst,
       running,
       beat,
       setBpm: (b) => {
@@ -77,11 +85,21 @@ export function MetronomeProvider({ children }: { children: React.ReactNode }) {
         getMetro().beatsPerBar = n;
         setBeatsState(n);
       },
+      setVolume: (v) => {
+        const m = getMetro();
+        m.volume = v;
+        setVolumeState(m.volume);
+      },
+      setAccentFirst: (a) => {
+        const m = getMetro();
+        m.accentFirst = a;
+        setAccentState(a);
+      },
       start,
       stop,
       toggle: () => (metroRef.current?.running ? stop() : start()),
     };
-  }, [bpm, beatsPerBar, running, beat, getMetro]);
+  }, [bpm, beatsPerBar, volume, accentFirst, running, beat, getMetro]);
 
   return <MetroCtx.Provider value={value}>{children}</MetroCtx.Provider>;
 }

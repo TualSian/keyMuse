@@ -2,30 +2,142 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
+/* ── Theme tokens (RGB channels) ──────────────────────────────────────────────
+   Dark is the default; the inline script in layout.tsx sets data-theme before first paint. */
+:root,
+[data-theme="dark"] {
   color-scheme: dark;
+  --ink-950: 6 7 15;
+  --ink-900: 10 12 27;
+  --ink-850: 14 17 36;
+  --ink-800: 19 23 46;
+  --ink-700: 28 33 64;
+  --ink-600: 42 48 88;
+  --contrast: 255 255 255;
+  --slate-100: 241 245 249;
+  --slate-200: 226 232 240;
+  --slate-300: 203 213 225;
+  --slate-400: 148 163 184;
+  --slate-500: 130 143 166; /* AA (≥4.5:1) on cards */
+  --slate-600: 105 120 145;
+  --muse-100: 237 233 254;
+  --muse-200: 221 214 254;
+  --muse-300: 196 181 253;
+  --muse-400: 167 139 250;
+  --glow-100: 207 250 254;
+  --glow-200: 165 243 252;
+  --glow-300: 103 232 249;
+  --amber-200: 253 230 138;
+  --amber-300: 252 211 77;
+  --emerald-200: 167 243 208;
+  --emerald-300: 110 231 183;
+  --rose-200: 254 205 211;
+  --rose-300: 253 164 175;
+  --status-good: 52 211 153;
+  --status-warn: 251 191 36;
+  --status-bad: 251 113 133;
+  --status-idle: 100 116 139;
+  --chart-in-key: 139 92 246;
+  --chart-out-key: 217 119 6;
+  --roll-orig-a: 167 139 250;
+  --roll-orig-b: 124 58 237;
+  --roll-sugg-a: 103 232 249;
+  --roll-sugg-b: 6 182 212;
+  --roll-orig-text: 255 255 255;
+  --roll-sugg-text: 8 51 68;
+  --piano-white: 241 245 249;
+  --piano-black: 30 27 51;
+  --piano-active-white: 167 139 250;
+  --piano-active-black: 34 211 238;
+  --slider-fill: 139 92 246;
+  --slider-thumb: 255 255 255;
+  --slider-thumb-border: 139 92 246;
+  --card-shadow: 0 8px 40px -12px rgba(0, 0, 0, 0.6);
+  --page-glow-1: rgba(124, 58, 237, 0.18);
+  --page-glow-2: rgba(34, 211, 238, 0.09);
+  --page-glow-3: rgba(109, 40, 217, 0.12);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --ink-950: 246 245 251; /* page: soft off-white with a violet hint */
+  --ink-900: 239 237 248; /* inset panels */
+  --ink-850: 255 255 255; /* cards */
+  --ink-800: 233 230 244;
+  --ink-700: 221 217 238;
+  --ink-600: 203 198 226;
+  --contrast: 24 21 48;
+  --slate-100: 17 16 36;
+  --slate-200: 33 30 58;
+  --slate-300: 52 49 82;
+  --slate-400: 76 73 106;
+  --slate-500: 96 93 126;
+  --slate-600: 128 125 156;
+  --muse-100: 76 29 149;
+  --muse-200: 91 33 182;
+  --muse-300: 109 40 217;
+  --muse-400: 124 58 237;
+  --glow-100: 22 78 99;
+  --glow-200: 21 94 117;
+  --glow-300: 14 116 144;
+  --amber-200: 146 64 14;
+  --amber-300: 161 75 8;
+  --emerald-200: 6 95 70;
+  --emerald-300: 4 120 87;
+  --rose-200: 159 18 57;
+  --rose-300: 190 18 60;
+  --status-good: 5 150 105;
+  --status-warn: 217 119 6;
+  --status-bad: 225 29 72;
+  --status-idle: 128 125 156;
+  --chart-in-key: 124 58 237;
+  --chart-out-key: 180 83 9;
+  --roll-orig-a: 139 92 246;
+  --roll-orig-b: 109 40 217;
+  --roll-sugg-a: 34 211 238;
+  --roll-sugg-b: 8 145 178;
+  --roll-orig-text: 255 255 255;
+  --roll-sugg-text: 8 51 68;
+  --piano-white: 255 255 255;
+  --piano-black: 33 30 58;
+  --piano-active-white: 139 92 246;
+  --piano-active-black: 8 145 178;
+  --slider-fill: 124 58 237;
+  --slider-thumb: 255 255 255;
+  --slider-thumb-border: 109 40 217;
+  --card-shadow: 0 1px 2px rgba(24, 21, 48, 0.05), 0 10px 30px -14px rgba(24, 21, 48, 0.2);
+  --page-glow-1: rgba(124, 58, 237, 0.1);
+  --page-glow-2: rgba(6, 182, 212, 0.07);
+  --page-glow-3: rgba(109, 40, 217, 0.06);
 }
 
 html,
 body {
-  background: #06070f;
-  color: #e6e8f5;
+  background-color: rgb(var(--ink-950));
+  color: rgb(var(--slate-200));
   -webkit-tap-highlight-color: transparent;
 }
 
 body {
   background-image:
-    radial-gradient(1200px 600px at 10% -10%, rgba(124, 58, 237, 0.18), transparent 60%),
-    radial-gradient(900px 500px at 100% 0%, rgba(34, 211, 238, 0.09), transparent 60%),
-    radial-gradient(800px 600px at 50% 120%, rgba(109, 40, 217, 0.12), transparent 60%);
+    radial-gradient(1200px 600px at 10% -10%, var(--page-glow-1), transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, var(--page-glow-2), transparent 60%),
+    radial-gradient(800px 600px at 50% 120%, var(--page-glow-3), transparent 60%);
   background-attachment: fixed;
   min-height: 100dvh;
+}
+
+/* Visible keyboard focus everywhere (buttons with .btn use their own ring) */
+:focus-visible {
+  outline: 2px solid rgb(var(--muse-400));
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 
 @layer components {
   .card {
     /* min-w-0: cards are grid/flex items; let inner horizontal scrollers shrink instead of overflowing */
-    @apply min-w-0 rounded-2xl border border-white/[0.07] bg-ink-850/70 shadow-[0_8px_40px_-12px_rgba(0,0,0,0.6)] backdrop-blur-xl;
+    @apply min-w-0 rounded-2xl border border-contrast/[0.08] bg-ink-850/70 shadow-card backdrop-blur-xl;
   }
   .card-pad {
     @apply p-5 sm:p-6;
@@ -37,32 +149,32 @@ body {
     @apply btn bg-gradient-to-r from-muse-600 to-muse-500 text-white shadow-lg shadow-muse-700/30 hover:from-muse-500 hover:to-muse-400;
   }
   .btn-ghost {
-    @apply btn border border-white/10 bg-white/[0.04] text-slate-200 hover:border-white/20 hover:bg-white/[0.08];
+    @apply btn border border-contrast/10 bg-contrast/[0.04] text-slate-200 hover:border-contrast/20 hover:bg-contrast/[0.08];
   }
   .btn-cyan {
-    @apply btn bg-gradient-to-r from-glow-500 to-cyan-400 text-ink-950 shadow-lg shadow-glow-500/20 hover:brightness-110;
+    @apply btn bg-gradient-to-r from-glow-500 to-glow-400 text-night shadow-lg shadow-glow-500/20 hover:brightness-110;
   }
   .chip {
-    @apply inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.05] px-2.5 py-1 text-xs font-medium text-slate-300;
+    @apply inline-flex items-center gap-1 rounded-lg border border-contrast/10 bg-contrast/[0.05] px-2.5 py-1 text-xs font-medium text-slate-300;
   }
   .label {
     @apply text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400;
   }
   .h-section {
-    @apply font-display text-lg font-semibold text-white sm:text-xl;
+    @apply font-display text-lg font-semibold text-fg sm:text-xl;
   }
   .input {
-    @apply w-full rounded-xl border border-white/10 bg-ink-900/80 px-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-muse-400/60 focus:outline-none focus:ring-2 focus:ring-muse-500/30;
+    @apply w-full rounded-xl border border-contrast/10 bg-ink-900/80 px-4 py-2.5 text-sm text-fg placeholder:text-slate-500 focus:border-muse-400/60 focus:outline-none focus:ring-2 focus:ring-muse-500/30;
   }
 }
 
-/* range input */
+/* range input (token-driven for both dark & light themes) */
 input[type="range"].slider {
   -webkit-appearance: none;
   appearance: none;
   height: 6px;
   border-radius: 999px;
-  background: linear-gradient(90deg, #8b5cf6 var(--fill, 50%), rgba(255, 255, 255, 0.1) var(--fill, 50%));
+  background: linear-gradient(90deg, rgb(var(--slider-fill)) var(--fill, 50%), rgb(var(--contrast) / 0.14) var(--fill, 50%));
   outline: none;
 }
 input[type="range"].slider::-webkit-slider-thumb {
@@ -70,18 +182,23 @@ input[type="range"].slider::-webkit-slider-thumb {
   width: 22px;
   height: 22px;
   border-radius: 999px;
-  background: #fff;
-  box-shadow: 0 0 0 4px rgba(139, 92, 246, 0.35), 0 2px 8px rgba(0, 0, 0, 0.4);
+  background: rgb(var(--slider-thumb));
+  border: 2px solid rgb(var(--slider-thumb-border));
+  box-shadow: 0 0 0 3px rgb(var(--slider-fill) / 0.25), 0 2px 6px rgba(0, 0, 0, 0.25);
   cursor: pointer;
 }
 input[type="range"].slider::-moz-range-thumb {
   width: 22px;
   height: 22px;
-  border: 0;
+  border: 2px solid rgb(var(--slider-thumb-border));
   border-radius: 999px;
-  background: #fff;
-  box-shadow: 0 0 0 4px rgba(139, 92, 246, 0.35);
+  background: rgb(var(--slider-thumb));
+  box-shadow: 0 0 0 3px rgb(var(--slider-fill) / 0.25);
   cursor: pointer;
+}
+input[type="range"].slider:focus-visible {
+  outline: 2px solid rgb(var(--muse-400));
+  outline-offset: 4px;
 }
 
 .scrollbar-thin::-webkit-scrollbar {
@@ -89,7 +206,7 @@ input[type="range"].slider::-moz-range-thumb {
   width: 6px;
 }
 .scrollbar-thin::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgb(var(--contrast) / 0.15);
   border-radius: 999px;
 }
 
@@ -99,5 +216,6 @@ input[type="range"].slider::-moz-range-thumb {
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { IconHome, IconSparkles, IconTools, IconWave } from "./icons";
 import { useApp } from "./AppProvider";
 import { useMetronome } from "./MetronomeProvider";
+import { ThemeToggle } from "./ThemeProvider";
 import type { GeminiStatus } from "@/lib/ai/types";
 
 const LINKS = [
@@ -22,7 +23,7 @@ export function Logo({ className = "" }: { className?: string }) {
           <path d="M4 14v-4M8 17V7M12 20V4M16 16V8M20 13v-2" stroke="white" strokeWidth="2.2" strokeLinecap="round" />
         </svg>
       </span>
-      <span className="font-display text-xl font-bold tracking-tight text-white">
+      <span className="font-display text-xl font-bold tracking-tight text-fg">
         Key<span className="bg-gradient-to-r from-muse-300 to-glow-300 bg-clip-text text-transparent">Muse</span>
       </span>
     </span>
@@ -37,7 +38,7 @@ export function Nav() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-ink-950/70 backdrop-blur-xl">
+      <header className="sticky top-0 z-40 border-b border-contrast/[0.06] bg-ink-950/70 backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
           <Link href="/" aria-label="KeyMuse home">
             <Logo />
@@ -48,7 +49,7 @@ export function Nav() {
                 key={href}
                 href={href}
                 className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition ${
-                  active(href) ? "bg-white/[0.08] text-white" : "text-slate-400 hover:bg-white/[0.04] hover:text-slate-200"
+                  active(href) ? "bg-contrast/[0.08] text-fg" : "text-slate-400 hover:bg-contrast/[0.04] hover:text-slate-200"
                 }`}
               >
                 <Icon size={17} className={active(href) ? "text-muse-300" : ""} />
@@ -64,15 +65,16 @@ export function Nav() {
               </button>
             )}
             {geminiStatus && <GeminiChip status={geminiStatus} />}
+            <ThemeToggle />
           </div>
         </div>
       </header>
 
       {/* Mobile bottom tab bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.07] bg-ink-950/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-contrast/[0.07] bg-ink-950/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden">
         <div className="grid grid-cols-4">
           {LINKS.map(({ href, label, short, Icon }) => (
-            <Link key={href} href={href} className={`flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium ${active(href) ? "text-white" : "text-slate-500"}`}>
+            <Link key={href} href={href} className={`flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium ${active(href) ? "text-fg" : "text-slate-500"}`}>
               <Icon size={21} className={active(href) ? "text-muse-300" : ""} />
               {short ?? label}
             </Link>

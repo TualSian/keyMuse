@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { callAi } from "@/lib/ai/client";
 import type { AiRequest, AiResultMap, AiTask } from "@/lib/ai/types";
 import type { Melody } from "@/lib/music/types";
@@ -15,8 +15,8 @@ export interface Cached<T> {
 }
 
 /**
- * Runs an AI task with caching per melody + key, and falls back to a local deterministic
- * implementation whenever Gemini is unavailable or errors. Fallback results are labelled.
+ * Runs an AI task with caching per melody + key, automatic stale-request cancellation, and
+ * fallback to a local deterministic implementation whenever Gemini is unavailable or errors.
  */
 export function useAiTask<T extends AiTask>(task: T, melody: Melody | null, cacheSuffix = "") {
   const { aiCache, setAiCache } = useApp();
@@ -24,13 +24,26 @@ export function useAiTask<T extends AiTask>(task: T, melody: Melody | null, cach
   const cached = (key ? aiCache[key] : undefined) as Cached<AiResultMap[T]> | undefined;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const ctrlRef = useRef<AbortController | null>(null);
+
+  // Cancel any in-flight request when the melody, key or section unmounts.
+  useEffect(() => {
+    return () => {
+      ctrlRef.current?.abort();
+      ctrlRef.current = null;
+    };
+  }, [key]);
 
   const run = useCallback(
     async (extra: Partial<Pick<AiRequest, "question" | "level" | "chords">>, fallback: () => AiResultMap[T]) => {
       if (!melody) return;
+      ctrlRef.current?.abort();
+      const ctrl = new AbortController();
+      ctrlRef.current = ctrl;
       setLoading(true);
       setError(null);
-      const res = await callAi(task, melody, extra);
+      const res = await callAi(task, melody, extra, ctrl.signal);
+      if (ctrl.signal.aborted || res.aborted) return;
       if (res.ok && res.data) {
         setAiCache(key, { data: res.data, source: "gemini", model: res.model, modelVersion: res.model_version } satisfies Cached<AiResultMap[T]>);
       } else {
@@ -46,7 +59,10 @@ export function useAiTask<T extends AiTask>(task: T, melody: Melody | null, cach
           setError(res.error ?? "Something went wrong.");
         }
       }
-      setLoading(false);
+      if (ctrlRef.current === ctrl) {
+        ctrlRef.current = null;
+        setLoading(false);
+      }
     },
     [melody, task, key, setAiCache],
   );
@@ -58,7 +74,7 @@ export function SectionHeader({ step, title, subtitle, icon, action }: { step: s
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="flex items-start gap-3">
-        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-muse-500/30 to-glow-500/20 text-muse-200 ring-1 ring-white/10">{icon}</span>
+        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-muse-500/30 to-glow-500/20 text-muse-200 ring-1 ring-contrast/10">{icon}</span>
         <div>
           <span className="label text-muse-300">{step}</span>
           <h2 className="h-section">{title}</h2>

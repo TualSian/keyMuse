@@ -7,7 +7,7 @@ import { localPractice } from "@/lib/music/fallbacks";
 import { nameToMidi } from "@/lib/music/notes";
 import type { Level } from "@/lib/ai/types";
 import type { Melody } from "@/lib/music/types";
-import { aiCacheKey, useApp } from "../AppProvider";
+import { selectionFor } from "../AppProvider";
 import { useMetronome } from "../MetronomeProvider";
 import { IconArrowRight, IconMetronome, IconPause, IconPlay, IconRefresh, IconSparkles, IconTarget } from "../icons";
 import { Notice, Segmented, SkeletonLines, Spinner } from "../ui";
@@ -16,9 +16,8 @@ import { SectionHeader, SourceBadge, useAiTask } from "./shared";
 export function PracticeSection({ melody }: { melody: Melody }) {
   const [level, setLevel] = useState<Level>("beginner");
   const { cached, loading, error, run } = useAiTask("practice", melody, `:${level}`);
-  const { aiCache } = useApp();
   const metronome = useMetronome();
-  const selected = aiCache[aiCacheKey(melody, "selected")] as string[] | undefined;
+  const selected = selectionFor(melody)?.chords;
 
   const generate = () => run({ level, chords: selected }, () => localPractice(melody.notes, melody.key!.best.name, melody.tempo, level));
 
@@ -67,7 +66,7 @@ export function PracticeSection({ melody }: { melody: Melody }) {
       )}
       {!plan && !loading && (
         <div className="card card-pad py-10 text-center text-sm text-slate-400">
-          Pick a difficulty and click <span className="font-semibold text-white">Create Plan</span>.
+          Pick a difficulty and click <span className="font-semibold text-fg">Create Plan</span>.
         </div>
       )}
 
@@ -79,7 +78,7 @@ export function PracticeSection({ melody }: { melody: Melody }) {
               <SourceBadge source={cached!.source} model={cached!.model} modelVersion={cached!.modelVersion} compact />
             </div>
             <div>
-              <div className="font-display text-6xl font-bold text-white">{plan.recommended_bpm}</div>
+              <div className="font-display text-6xl font-bold text-fg">{plan.recommended_bpm}</div>
               <div className="text-sm uppercase tracking-[0.2em] text-slate-400">BPM · {plan.difficulty}</div>
             </div>
             {plan.goal && <p className="text-sm leading-relaxed text-slate-200">{plan.goal}</p>}
@@ -99,12 +98,12 @@ export function PracticeSection({ melody }: { melody: Melody }) {
               <span className="label">Routine</span>
               <span className="text-xs text-slate-400">Suggested practice time: ~{totalMinutes} min</span>
             </div>
-            <ol className="relative flex flex-col gap-4 border-l border-white/10 pl-6">
+            <ol className="relative flex flex-col gap-4 border-l border-contrast/10 pl-6">
               {plan.steps.map((s, i) => (
                 <li key={i} className="relative">
                   <span className="absolute -left-[34px] grid h-6 w-6 place-items-center rounded-full bg-muse-500/25 font-mono text-xs font-bold text-muse-100 ring-4 ring-ink-850">{i + 1}</span>
                   <div className="flex flex-wrap items-baseline gap-x-2">
-                    <h4 className="font-semibold text-white">{s.title}</h4>
+                    <h4 className="font-semibold text-fg">{s.title}</h4>
                     <span className="text-xs text-slate-500">{s.minutes} min</span>
                   </div>
                   <p className="mt-0.5 text-sm leading-relaxed text-slate-300">{s.detail}</p>
@@ -136,7 +135,7 @@ export function PracticeSection({ melody }: { melody: Melody }) {
                                 { midi: b, duration: 0.8 },
                               ])
                             }
-                            className="ml-auto grid h-8 w-8 place-items-center rounded-lg bg-white/[0.06] text-slate-300 hover:bg-white/10"
+                            className="ml-auto grid h-8 w-8 place-items-center rounded-lg bg-contrast/[0.06] text-slate-300 hover:bg-contrast/10"
                             aria-label={`Play ${t.from} to ${t.to}`}
                           >
                             <IconPlay size={14} />

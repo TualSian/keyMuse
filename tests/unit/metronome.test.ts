@@ -111,4 +111,22 @@ describe("metronome scheduler", () => {
     run(0.2);
     assert.ok(scheduled.length - n <= 2, `burst of ${scheduled.length - n}`);
   });
+  it("clamps click volume and supports disabling the downbeat accent + dispose()", () => {
+    let disposed = false;
+    const clock = fakeClock();
+    const ticker = { ...manualTicker(), dispose: () => (disposed = true) };
+    const m = new Metronome({ getClock: () => clock, ticker });
+    m.volume = 2.5;
+    assert.equal(m.volume, 1);
+    m.volume = -1;
+    assert.equal(m.volume, 0);
+    m.accentFirst = false;
+    const accents: boolean[] = [];
+    m.onSchedule = (_b, _t, accent) => accents.push(accent);
+    m.start();
+    assert.ok(accents.length > 0 && accents.every((a) => !a));
+    m.dispose();
+    assert.equal(m.running, false);
+    assert.equal(disposed, true);
+  });
 });

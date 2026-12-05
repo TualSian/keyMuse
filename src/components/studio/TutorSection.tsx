@@ -5,17 +5,16 @@ import { diatonicChords } from "@/lib/music/chords";
 import { localExplain } from "@/lib/music/fallbacks";
 import { relativeKey } from "@/lib/music/key";
 import type { Melody } from "@/lib/music/types";
-import { aiCacheKey, useApp } from "../AppProvider";
+import { selectionFor } from "../AppProvider";
 import { IconBook, IconSend } from "../icons";
 import { Notice, SkeletonLines, Spinner } from "../ui";
 import { SectionHeader, SourceBadge, useAiTask } from "./shared";
 
 export function TutorSection({ melody }: { melody: Melody }) {
-  const { aiCache } = useApp();
   const { cached, loading, error, run } = useAiTask("explain", melody);
   const [question, setQuestion] = useState("");
   const [asked, setAsked] = useState<string | null>(null);
-  const selected = aiCache[aiCacheKey(melody, "selected")] as string[] | undefined;
+  const selected = selectionFor(melody)?.chords;
   const k = melody.key!.best;
 
   const suggestions = useMemo(() => {
@@ -45,7 +44,7 @@ export function TutorSection({ melody }: { melody: Melody }) {
       <div className="card card-pad flex flex-col gap-4">
         <div className="flex flex-wrap gap-2">
           {suggestions.map((s) => (
-            <button key={s} onClick={() => ask(s)} disabled={loading} className="chip py-1.5 text-left transition hover:border-muse-400/50 hover:text-white disabled:opacity-50">
+            <button key={s} onClick={() => ask(s)} disabled={loading} className="chip py-1.5 text-left transition hover:border-muse-400/50 hover:text-fg disabled:opacity-50">
               {s}
             </button>
           ))}
@@ -80,10 +79,10 @@ export function TutorSection({ melody }: { melody: Melody }) {
           </div>
         )}
         {cached && !loading && (
-          <article className="animate-fadeUp flex flex-col gap-4 rounded-xl border border-white/[0.06] bg-ink-900/60 p-4 sm:p-5">
+          <article className="animate-fadeUp flex flex-col gap-4 rounded-xl border border-contrast/[0.06] bg-ink-900/60 p-4 sm:p-5">
             {cached.note && <Notice tone="warn">{cached.note}</Notice>}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-display text-lg font-semibold text-white">{cached.data.title}</h3>
+              <h3 className="font-display text-lg font-semibold text-fg">{cached.data.title}</h3>
               <SourceBadge source={cached.source} model={cached.model} modelVersion={cached.modelVersion} />
             </div>
             {asked && <p className="-mt-2 text-xs text-slate-500">You asked: “{asked}”</p>}

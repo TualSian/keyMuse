@@ -11,10 +11,12 @@
 // Usage: npm run build && npm run test:e2e      (CHROME_PATH=... to pick a browser)
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join, resolve } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
+import { analyzeMelody } from "../../src/lib/audio/analyze";
+import { nameToMidi } from "../../src/lib/music/notes";
 import { hum, pluck } from "../helpers/synth";
 
 const ROOT = resolve(__dirname, "../..");
@@ -115,7 +117,7 @@ function startMockGemini(): Promise<Server> {
 async function startApp(env: Record<string, string>): Promise<ChildProcess> {
   const child = spawn(process.execPath, [join(ROOT, "node_modules/next/dist/bin/next"), "start", "-p", String(APP_PORT), "-H", "127.0.0.1"], {
     cwd: ROOT,
-    env: { ...process.env, GEMINI_API_KEY: "", GEMINI_MODEL: "", GEMINI_API_BASE_URL: "", ...env },
+    env: { ...process.env, NEXT_DIST_DIR: process.env.NEXT_DIST_DIR ?? ".next", GEMINI_API_KEY: "", GEMINI_MODEL: "", GEMINI_API_BASE_URL: "", ...env },
     stdio: "pipe",
   });
   for (let i = 0; i < 60; i++) {
@@ -135,6 +137,91 @@ async function launch(wav: string): Promise<Browser> {
     headless: true,
     args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${wav}%noloop`],
   });
+}
+
+const AXE_PATH = require.resolve("axe-core/axe.min.js");
+
+/** WCAG 2 A/AA scan with axe-core; only serious/critical findings fail the check. */
+async function axeScan(page: Page, label: string) {
+  await page.addScriptTag({ path: AXE_PATH });
+  const violations = (await page.evaluate(async () => {
+    const r = await (window as unknown as { axe: { run: (d: Document, o: object) => Promise<{ violations: { id: string; impact: string; nodes: { target: string[] }[] }[] }> } }).axe.run(document, {
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] },
+    });
+    return r.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length, sample: v.nodes[0]?.target?.join(" ") }));
+  })) as { id: string; impact: string; nodes: number; sample?: string }[];
+  const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+  record(`a11y ${label}: no serious/critical WCAG A/AA issues (axe)`, serious.length === 0, serious.map((v) => `${v.id}×${v.nodes} e.g. ${v.sample}`).join("; ").slice(0, 400));
+}
+
+async function setTheme(page: Page, name: "Light theme" | "Dark theme" | "Use system theme") {
+  await page.getByTestId("theme-toggle").getByRole("radio", { name }).click();
+  await page.waitForTimeout(150);
+  return page.evaluate(() => document.documentElement.dataset.theme);
+}
+
+/** Longest-common-subsequence similarity of two note sequences (0..1). */
+function similarity(a: string[], b: string[]): number {
+  const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) dp[i][j] = a[i - 1] === b[j - 1] ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1]);
+  return dp[a.length][b.length] / Math.max(a.length, b.length, 1);
+}
+
+async function vocalChecks(page: Page, pass: string) {
+  const panel = page.getByTestId("arrangement-panel").first();
+  await panel.scrollIntoViewIfNeeded();
+  await panel.getByRole("radio", { name: /Vocal/ }).click();
+  await page.getByTestId("vocal-rendered").waitFor({ timeout: 20000 });
+  record(`${pass}: vocal harmoniser renders 2 harmony tracks from the recording`, (await page.locator("[data-testid^=lane-]").count()) === 3, (await page.getByTestId("vocal-rendered").textContent()) ?? "");
+  // the rendered harmony audio must actually sing the planned harmony notes
+  const vocal = (await page.evaluate(() => (window as unknown as { __KEYMUSE_VOCAL__?: unknown }).__KEYMUSE_VOCAL__)) as { sampleRate: number; voice1: string[]; voice2: string[]; h1: number[]; h2: number[] } | undefined;
+  if (vocal) {
+    for (const [i, plan, audio] of [
+      [1, vocal.voice1, vocal.h1],
+      [2, vocal.voice2, vocal.h2],
+    ] as const) {
+      const heard = analyzeMelody(Float32Array.from(audio), vocal.sampleRate).notes.map((n) => n.name);
+      // compare pitches, not spellings (the plan writes Bb4 over a Bb chord; the detector says A#4)
+      const sim = similarity(plan.map((x) => String(nameToMidi(x))), heard.map((x) => String(nameToMidi(x))));
+      record(`${pass}: harmony ${i} audio sings its planned notes (pitch-shift check)`, sim >= 0.85, `planned ${plan.join(" ")} · detected ${heard.join(" ")} · ${(sim * 100).toFixed(0)}%`);
+    }
+  } else record(`${pass}: harmony audio available to the test hook`, false);
+  // comparison presets, solo & mixer
+  await panel.getByRole("button", { name: "Solo Harmony 1 (above)" }).click();
+  record(`${pass}: vocal solo button toggles active track`, (await panel.getByRole("button", { name: "Solo Harmony 1 (above)" }).getAttribute("aria-pressed")) === "true");
+  await panel.getByRole("button", { name: "Solo Harmony 1 (above)" }).click();
+  await panel.getByRole("button", { name: "Original only" }).click();
+  const sw = async () => panel.getByRole("switch").evaluateAll((els) => els.map((e) => e.getAttribute("aria-checked")));
+  record(`${pass}: "Original only" mutes both harmonies`, (await sw()).join() === "true,false,false", (await sw()).join());
+  await panel.getByRole("button", { name: "Full harmony" }).click();
+  record(`${pass}: "Full harmony" enables all three tracks`, (await sw()).join() === "true,true,true");
+  await panel.getByRole("slider", { name: /Harmony 1 \(above\) volume/ }).fill("40");
+  record(`${pass}: harmony volume slider adjusts`, (await panel.getByRole("slider", { name: /Harmony 1 \(above\) volume/ }).inputValue()) === "40");
+  // transport
+  await page.getByTestId("vocal-play").click();
+  await page.waitForTimeout(700);
+  const playingLabel = await page.getByTestId("vocal-play").textContent();
+  await page.getByTestId("vocal-play").click(); // pause
+  const pausedLabel = await page.getByTestId("vocal-play").textContent();
+  record(`${pass}: arrangement plays, pauses and offers resume`, /Pause/.test(playingLabel ?? "") && /Resume/.test(pausedLabel ?? ""), `${playingLabel} → ${pausedLabel}`);
+  await panel.getByRole("button", { name: "Stop and rewind" }).click();
+  // downloads
+  const [wav] = await Promise.all([page.waitForEvent("download"), page.getByTestId("download-wav").click()]);
+  const wb = readFileSync((await wav.path())!);
+  const ch = wb.readUInt16LE(22);
+  const secs = wb.readUInt32LE(40) / (wb.readUInt32LE(24) * ch * 2);
+  record(`${pass}: harmonised mix downloads as a stereo WAV`, wb.toString("ascii", 0, 4) === "RIFF" && ch === 2 && secs > 3, `${wav.suggestedFilename()} · ${secs.toFixed(1)} s`);
+  const [mid] = await Promise.all([page.waitForEvent("download"), page.getByTestId("download-midi").click()]);
+  const mb = readFileSync((await mid.path())!);
+  record(`${pass}: arrangement exports as a MIDI file`, mb.toString("ascii", 0, 4) === "MThd" && mb.readUInt16BE(10) === 5, `${mid.suggestedFilename()} · ${mb.readUInt16BE(10)} tracks`);
+  // piano & guitar arrangements keep the same progression
+  await panel.getByRole("radio", { name: /Piano/ }).click();
+  record(`${pass}: piano arrangement shows a voicing per chord`, (await page.getByTestId("piano-arrangement").getByRole("button", { name: /^Play .*\(/ }).count()) >= 4);
+  await panel.getByRole("radio", { name: /Guitar/ }).click();
+  const checked = await panel.getByRole("radio").evaluateAll((els) => els.map((e) => `${e.textContent?.trim()}=${e.getAttribute("aria-checked")}`));
+  record(`${pass}: arrangement selector marks only the active instrument`, checked.join(",") === "Vocal=false,Piano=false,Guitar=true", checked.join(", "));
+  const fingered = await page.getByTestId("guitar-arrangement").locator("svg text").filter({ hasText: /^[1-4]$/ }).count();
+  record(`${pass}: guitar arrangement shows diagrams with suggested fingers`, fingered >= 4, `${fingered} finger labels`);
 }
 
 function watchErrors(page: Page, label: string) {
@@ -182,6 +269,23 @@ async function primaryFlow(pass: "offline" | "mock", humWav: string) {
     if (pass === "offline") await page.screenshot({ path: join(OUT, "02-analyzer.png"), fullPage: true });
     await page.getByRole("button", { name: /Sounds right/ }).click();
     record(`${pass}: key can be confirmed`, await page.getByText("✓ Confirmed by you").isVisible());
+    if (pass === "offline") {
+      // interactive piano roll note edit + undo
+      await page.locator('svg[aria-label="Piano roll of detected notes"] g[style*="cursor: pointer"]').first().click();
+      await page.getByTestId("note-editor").waitFor({ timeout: 5000 });
+      await page.getByRole("button", { name: "Raise note by one semitone" }).click();
+      const raised = await page.getByRole("list", { name: "Detected notes" }).locator("li > span:first-child").first().textContent();
+      await page.getByRole("button", { name: "Undo edit" }).click();
+      const undone = await page.getByRole("list", { name: "Detected notes" }).locator("li > span:first-child").first().textContent();
+      record("offline: interactive piano roll edits note pitch and Undo restores it", raised === "C#4" && undone === "C4", `${raised} → ${undone}`);
+      // inline arrangement chord slot editor
+      const arrPanel = page.getByTestId("arrangement-panel").first();
+      await arrPanel.locator('button[title^="Click to change chord 1"]').click();
+      await page.getByTestId("chord-editor").waitFor({ timeout: 5000 });
+      await page.getByTestId("chord-editor").getByRole("button", { name: /^Am\s/ }).click();
+      const customTitle = (await arrPanel.locator("#arrangement-title").textContent()) ?? "";
+      record("offline: inline chord editor replaces chord slot", customTitle.includes("(custom)"), customTitle);
+    }
 
     // 7–8: Generate Chords → Studio
     await page.getByRole("button", { name: "Generate Chords" }).click();
@@ -197,6 +301,21 @@ async function primaryFlow(pass: "offline" | "mock", humWav: string) {
       record("mock: unsupported 'Cmaj9' simplified and Roman numerals computed", romans[0]?.includes("Cmaj7") && romans[0]?.includes("Imaj7"), romans.join(" | "));
       record("mock: borrowed chord flagged", await chords.getByText(/from outside the key/).first().isVisible());
     }
+
+    // arrangement: select a different progression, then Vocal / Piano / Guitar
+    await chords.getByTestId("progression-card").nth(1).getByRole("button", { name: "Use this progression" }).click();
+    const chosen = (await chords.getByTestId("progression-card").nth(1).locator("h3").textContent())?.trim() ?? "";
+    record(`${pass}: chosen progression drives the arrangement panel`, ((await page.locator("#arrangement-title").first().textContent()) ?? "").includes(chosen), chosen);
+    await vocalChecks(page, pass);
+    if (pass === "offline") await page.screenshot({ path: join(OUT, "05-arrangement.png"), fullPage: false });
+    await page.reload();
+    await page.locator("#arrangement-title").first().waitFor({ timeout: 15000 });
+    record(`${pass}: selection and arrangement persist across reload`, ((await page.locator("#arrangement-title").first().textContent()) ?? "").includes(chosen) && (await page.getByTestId("guitar-arrangement").count()) > 0);
+    await page.getByTestId("arrangement-panel").first().getByRole("radio", { name: /Vocal/ }).click();
+    await page.getByTestId("vocal-rendered").waitFor({ timeout: 20000 });
+    record(`${pass}: vocal harmoniser re-renders from the IndexedDB recording after reload`, (await page.getByTestId("vocal-no-recording").count()) === 0);
+    await page.getByTestId("arrangement-panel").first().getByRole("radio", { name: /Guitar/ }).click();
+    await chords.getByTestId("source-badge").waitFor({ timeout: 30000 }); // ?run=chords regenerated them after the reload
 
     // 9–10: Continue My Melody
     await page.getByTestId("continue-melody").click();
@@ -228,6 +347,13 @@ async function primaryFlow(pass: "offline" | "mock", humWav: string) {
     record(`${pass}: practice plan starts the metronome at its BPM`, (await navChip.textContent())?.includes(`${bpm} BPM`) ?? false, `${bpm} BPM`);
     await page.screenshot({ path: join(OUT, `03-studio-${pass}.png`), fullPage: true });
     await navChip.click();
+    if (pass === "offline") {
+      await axeScan(page, "dark studio");
+      record("theme: light applies live across the populated Studio", (await setTheme(page, "Light theme")) === "light");
+      await axeScan(page, "light studio");
+      await page.screenshot({ path: join(OUT, "03-studio-light.png"), fullPage: true });
+      await setTheme(page, "Dark theme");
+    }
 
     // 13: tools page reachable, metronome works
     await page.getByRole("link", { name: "Music Tools" }).first().click();
@@ -242,6 +368,36 @@ async function primaryFlow(pass: "offline" | "mock", humWav: string) {
     await page.getByRole("button", { name: /^Stop$/ }).click();
 
     if (pass === "offline") {
+      // ---- theme system ----
+      const html = await (await fetch(BASE + "/")).text();
+      const at = html.indexOf("keymuse.theme");
+      record("theme: no-flash script is inline in <head>, before the body", at > 0 && at < html.indexOf("</head>") && at < html.indexOf("<body"));
+      for (const [label, value] of [
+        ["Light theme", "light"],
+        ["Dark theme", "dark"],
+      ] as const) {
+        await page.goto(BASE + "/tools");
+        const applied = await setTheme(page, label);
+        const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+        record(`theme: ${value} applies`, applied === value, `body ${bg}`);
+        await page.reload({ waitUntil: "domcontentloaded" });
+        const kept = await page.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem("keymuse.theme")]);
+        record(`theme: ${value} persists and is applied by DOMContentLoaded (no flash)`, kept[0] === value && kept[1] === value, kept.join(" / "));
+        for (const path of ["/", "/analyze", "/studio", "/tools"]) {
+          await page.goto(BASE + path);
+          await page.waitForTimeout(500);
+          await axeScan(page, `${value} ${path}`);
+          if (value === "light") await page.screenshot({ path: join(OUT, `L-${path === "/" ? "home" : path.slice(1)}.png`), fullPage: true });
+        }
+      }
+      await page.emulateMedia({ colorScheme: "light" });
+      const sysLight = await setTheme(page, "Use system theme");
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.waitForTimeout(200);
+      const sysDark = await page.evaluate(() => document.documentElement.dataset.theme);
+      record("theme: System follows the OS preference live", sysLight === "light" && sysDark === "dark", `${sysLight} → ${sysDark}`);
+      await setTheme(page, "Dark theme");
+
       await page.setViewportSize({ width: 390, height: 844 });
       for (const [path, file] of [
         ["/", "m1-home"],
@@ -255,6 +411,18 @@ async function primaryFlow(pass: "offline" | "mock", humWav: string) {
         record(`mobile ${path}: no horizontal overflow at 390 px`, sw <= vw, `document ${sw}px vs viewport ${vw}px`);
         await page.screenshot({ path: join(OUT, `${file}.png`), fullPage: true });
       }
+      await setTheme(page, "Light theme");
+      for (const [path, file] of [
+        ["/analyze", "m2-analyzer-light"],
+        ["/studio", "m3-studio-light"],
+      ]) {
+        await page.goto(BASE + path);
+        await page.waitForTimeout(700);
+        const [sw2, vw2] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+        record(`mobile light ${path}: no horizontal overflow`, sw2 <= vw2, `${sw2}px vs ${vw2}px`);
+        await page.screenshot({ path: join(OUT, `${file}.png`), fullPage: true });
+      }
+      await setTheme(page, "Dark theme");
     }
     checkErrors();
   } catch (e) {
@@ -315,6 +483,9 @@ async function main() {
 
   let app = await startApp({});
   try {
+    const hz = await fetch(`${BASE}/healthz`);
+    const hzBody = await hz.json();
+    record("offline: /healthz returns HTTP 200 ok", hz.status === 200 && hzBody.status === "ok", `${hz.status} ${JSON.stringify(hzBody)}`);
     const status = await (await fetch(`${BASE}/api/gemini`)).json();
     record("offline: /api/gemini reports not configured (no key, no model)", status.status === "not_configured", status.message);
     await primaryFlow("offline", humWav);

@@ -56,7 +56,7 @@ export async function handleAiRequest(readBody: () => Promise<string>, ctx: Requ
   if (rateLimited(ctx.ip)) return fail(429, "Too many requests — please slow down.");
 
   const raw = await readBody();
-  if (raw.length > MAX_BODY_BYTES) return fail(413, "Request too large.");
+  if (Buffer.byteLength(raw, "utf8") > MAX_BODY_BYTES) return fail(413, "Request too large.");
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);

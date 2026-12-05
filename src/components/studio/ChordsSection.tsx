@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { analyzeProgression, suggestProgressions } from "@/lib/music/chords";
 import type { ChordsResult } from "@/lib/ai/types";
 import type { Melody } from "@/lib/music/types";
-import { aiCacheKey, useApp } from "../AppProvider";
+import { selectionFor, useApp } from "../AppProvider";
+import { ArrangementPanel } from "../arrangement/ArrangementPanel";
 import { IconChord, IconRefresh, IconSparkles } from "../icons";
 import { ProgressionCard, type ProgressionView } from "../music/ProgressionCard";
-import { InstrumentToggle, Notice, SkeletonLines, Spinner } from "../ui";
+import { Notice, SkeletonLines, Spinner } from "../ui";
 import { SectionHeader, SourceBadge, useAiTask } from "./shared";
 
 export function localChords(melody: Melody): ChordsResult {
@@ -28,10 +29,7 @@ export function localChords(melody: Melody): ChordsResult {
 
 export function ChordsSection({ melody, autoRun }: { melody: Melody; autoRun?: boolean }) {
   const { cached, loading, error, run } = useAiTask("chords", melody);
-  const { aiCache, setAiCache } = useApp();
-  const [instrument, setInstrument] = useState<"guitar" | "piano">("guitar");
-  const selKey = aiCacheKey(melody, "selected");
-  const selected = aiCache[selKey] as string[] | undefined;
+  const { arrangement, selectProgression } = useApp();
   const auto = useRef(false);
 
   const generate = () => run({}, () => localChords(melody));
@@ -66,7 +64,6 @@ export function ChordsSection({ melody, autoRun }: { melody: Melody; autoRun?: b
         icon={<IconChord />}
         action={
           <div className="flex flex-wrap items-center gap-2">
-            {cached && <InstrumentToggle value={instrument} onChange={setInstrument} />}
             <button onClick={generate} disabled={loading} className={cached ? "btn-ghost" : "btn-primary"} data-testid="generate-chords">
               {loading ? <Spinner /> : cached ? <IconRefresh size={16} /> : <IconSparkles size={16} />}
               {loading ? "Harmonising…" : cached ? "Regenerate" : "Generate Chords"}
@@ -103,18 +100,19 @@ export function ChordsSection({ melody, autoRun }: { melody: Melody; autoRun?: b
                 prog={p}
                 notes={melody.notes}
                 index={i}
-                instrument={instrument}
-                selected={selected?.join() === p.chords.join()}
-                onSelect={() => setAiCache(selKey, p.chords)}
+                arrangement={arrangement}
+                selected={selectionFor(melody, views[0])?.chords.join() === p.chords.join()}
+                onSelect={() => selectProgression({ name: p.name, chords: p.chords, source: p.source })}
               />
             ))}
           </div>
+          {views[0] && <ArrangementPanel melody={melody} fallback={{ name: views[0].name, chords: views[0].chords, source: views[0].source }} />}
         </>
       )}
 
       {!cached && !loading && (
         <div className="card card-pad grid place-items-center py-10 text-center text-sm text-slate-400">
-          Click <span className="mx-1 font-semibold text-white">Generate Chords</span> to get three AI-assisted harmonisations.
+          Click <span className="mx-1 font-semibold text-fg">Generate Chords</span> to get three AI-assisted harmonisations.
         </div>
       )}
     </section>

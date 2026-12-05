@@ -40,8 +40,9 @@ function pearson(a: number[], b: number[]): number {
 export function pitchClassHistogram(notes: DetectedNote[]): number[] {
   const hist = new Array(12).fill(0);
   notes.forEach((n, i) => {
-    // sqrt duration so one very long note doesn't dominate
-    let w = Math.sqrt(Math.max(0.05, n.duration));
+    // sqrt duration so one very long note doesn't dominate; down-weight low-confidence detections
+    const conf = 0.35 + 0.65 * Math.max(0, Math.min(1, n.confidence ?? 1));
+    let w = Math.sqrt(Math.max(0.05, n.duration)) * conf;
     if (i === notes.length - 1) w *= 1.5; // melodies tend to end on the tonic
     if (i === 0) w *= 1.15;
     hist[pitchClass(n.midi)] += w;

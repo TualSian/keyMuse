@@ -2,34 +2,16 @@
 
 import { IconAlert } from "./icons";
 
-export function InstrumentToggle({ value, onChange }: { value: "guitar" | "piano"; onChange: (v: "guitar" | "piano") => void }) {
-  return (
-    <div className="inline-flex rounded-xl border border-white/10 bg-white/[0.04] p-1" role="radiogroup" aria-label="Instrument">
-      {(["guitar", "piano"] as const).map((v) => (
-        <button
-          key={v}
-          role="radio"
-          aria-checked={value === v}
-          onClick={() => onChange(v)}
-          className={`rounded-lg px-3.5 py-1.5 text-sm font-medium capitalize transition ${value === v ? "bg-muse-500/30 text-white" : "text-slate-400 hover:text-slate-200"}`}
-        >
-          {v}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 export function Segmented<T extends string | number>({ value, options, onChange, label }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string }) {
   return (
-    <div className="inline-flex rounded-xl border border-white/10 bg-white/[0.04] p-1" role="radiogroup" aria-label={label}>
+    <div className="inline-flex rounded-xl border border-contrast/10 bg-contrast/[0.04] p-1" role="radiogroup" aria-label={label}>
       {options.map((o) => (
         <button
           key={String(o.value)}
           role="radio"
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
-          className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${value === o.value ? "bg-muse-500/30 text-white" : "text-slate-400 hover:text-slate-200"}`}
+          className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${value === o.value ? "bg-muse-500/30 text-fg" : "text-slate-400 hover:text-slate-200"}`}
         >
           {o.label}
         </button>
@@ -39,7 +21,7 @@ export function Segmented<T extends string | number>({ value, options, onChange,
 }
 
 export function Spinner({ className = "" }: { className?: string }) {
-  return <span className={`inline-block h-4 w-4 animate-spin rounded-full border-2 border-white/25 border-t-white ${className}`} />;
+  return <span className={`inline-block h-4 w-4 animate-spin rounded-full border-2 border-transparent border-r-current border-t-current ${className}`} />;
 }
 
 export function Notice({ tone = "warn", children }: { tone?: "warn" | "error" | "info"; children: React.ReactNode }) {
@@ -60,7 +42,7 @@ export function SkeletonLines({ lines = 3 }: { lines?: number }) {
   return (
     <div className="flex animate-pulse flex-col gap-2.5">
       {Array.from({ length: lines }, (_, i) => (
-        <div key={i} className="h-3.5 rounded bg-white/[0.07]" style={{ width: `${90 - ((i * 17) % 35)}%` }} />
+        <div key={i} className="h-3.5 rounded bg-contrast/[0.07]" style={{ width: `${90 - ((i * 17) % 35)}%` }} />
       ))}
     </div>
   );

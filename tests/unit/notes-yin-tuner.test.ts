@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { prepareLiveFrame } from "../../src/lib/audio/dsp";
 import { yin } from "../../src/lib/audio/yin";
 import { centsOff, freqToMidiFloat, midiToFreq, midiToName, nameToMidi, parsePitchClass, pitchClass } from "../../src/lib/music/notes";
 import { GUITAR_STANDARD, tunerTarget, tuningState } from "../../src/lib/music/tuning";
@@ -98,5 +99,21 @@ describe("tuner", () => {
   });
   it("chromatic mode snaps to the nearest semitone", () => {
     assert.equal(tunerTarget(277.18, "chromatic").name, "C#4");
+  });
+  it("decimated live tuner frame stays within ±3 cents across all 6 guitar strings even with DC offset", () => {
+    const sr = 48000;
+    const decBuf = new Float32Array(4096);
+    const scratch = new Float32Array(2048);
+    for (const s of GUITAR_STANDARD) {
+      const raw = pluck(s.freq, sr, 1).subarray(Math.floor(0.2 * sr), Math.floor(0.2 * sr) + 4096);
+      const withDc = raw.map((v) => v + 0.15);
+      const prep = prepareLiveFrame(withDc, sr, 16000, decBuf);
+      assert.equal(prep.sr, 16000);
+      const r = yin(prep.buf, prep.sr, { minFreq: 60, maxFreq: 1400, threshold: 0.1 }, 0, prep.len, scratch);
+      assert.ok(r.freq > 0 && r.probability > 0.88, `${s.name} unvoiced`);
+      const t = tunerTarget(r.freq, "guitar");
+      assert.equal(t.name, s.name);
+      assert.ok(Math.abs(t.cents) < 3, `${s.name} off by ${t.cents.toFixed(2)}¢`);
+    }
   });
 });

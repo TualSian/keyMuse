@@ -79,4 +79,25 @@ describe("melody extraction", () => {
     const r = detect([{ note: "C4", dur: 0.01 }, { note: "C5", dur: 1.0 }], { glide: 1.0, lead: 0.3 });
     assert.ok(r.notes.length <= 2, names(r.notes));
   });
+
+  it("recovers quiet humming buried under DC offset and 55 Hz AC room rumble", () => {
+    const phrase = ["C4", "D4", "E4", "G4", "E4", "D4", "C4"];
+    const { samples, sr } = hum(notes(phrase, () => ({ dur: 0.4, gapAfter: 0.08 })), { level: 0.015, noise: 0.001, sr: 48000 });
+    const rumpled = Float32Array.from(samples);
+    for (let i = 0; i < rumpled.length; i++) {
+      rumpled[i] += 0.04 + 0.03 * Math.sin((2 * Math.PI * 55 * i) / sr);
+    }
+    const r = analyzeMelody(rumpled, sr);
+    assert.equal(names(r.notes), phrase.join(" "));
+    assert.ok(r.overallConfidence >= 0.85, `confidence ${r.overallConfidence}`);
+  });
+
+  it("reports confidence, SNR and dropout concealment counts", () => {
+    const { samples, sr } = hum(notes(TWINKLE, () => ({ dur: 0.4, dipAfter: 0.06 })), { lead: 0.8, tail: 1 });
+    samples.fill(0, Math.floor(1.0 * sr), Math.floor(1.0 * sr) + Math.floor(0.02 * sr));
+    const r = analyzeMelody(samples, sr);
+    assert.equal(r.dropoutCount, 1);
+    assert.ok(r.overallConfidence >= 0.9 && r.overallConfidence <= 1, `confidence ${r.overallConfidence}`);
+    assert.ok(r.snrDb > 15, `snrDb ${r.snrDb}`);
+  });
 });

@@ -96,6 +96,8 @@ export interface AiResponse<T> {
   error?: string;
   /** true when Gemini isn't configured / reachable and the client should use local fallbacks */
   unavailable?: boolean;
+  /** true when the browser cancelled an in-flight request (e.g. user changed melody or re-triggered) */
+  aborted?: boolean;
   /** the model the server asked for */
   model?: string;
   /** the model version Google reports it actually used (can differ when Google routes a deprecated id) */

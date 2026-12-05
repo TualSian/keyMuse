@@ -3,7 +3,7 @@
 // so it never has to do pitch arithmetic itself.
 
 import { diatonicChords, SUPPORTED_QUALITIES } from "../music/chords";
-import { parseKeyName, relativeKey, scaleDegreeLabel } from "../music/key";
+import { keyPrefersFlats, parseKeyName, relativeKey, scaleDegreeLabel } from "../music/key";
 import { intervalName, midiToName, nameToMidi } from "../music/notes";
 import type { AiRequest, AiTask } from "./types";
 
@@ -20,17 +20,36 @@ Rules:
 
 const QUALITY_LIST = SUPPORTED_QUALITIES.map((q) => (q === "" ? "(major, no suffix)" : q)).join(", ");
 
+function chordSlotsForPrompt(notes: string[], durations: number[] | undefined, parts: number): string[][] {
+  const durs = durations && durations.length === notes.length ? durations : notes.map(() => 0.4);
+  const total = Math.max(0.001, durs.reduce((s, d) => s + d, 0));
+  const slots: string[][] = Array.from({ length: parts }, () => []);
+  let t = 0;
+  notes.forEach((n, i) => {
+    const mid = t + durs[i] / 2;
+    const idx = Math.min(parts - 1, Math.max(0, Math.floor((mid / total) * parts)));
+    slots[idx].push(n);
+    t += durs[i];
+  });
+  return slots;
+}
+
 function melodyFacts(req: AiRequest) {
   const key = parseKeyName(req.estimated_key)!;
+  const flats = keyPrefersFlats(key.tonic, key.mode);
   const midis = req.detected_notes.map((n) => nameToMidi(n)!);
+  const parts = req.detected_notes.length >= 12 ? 8 : 4;
   return {
     key,
+    flats,
     midis,
     data: {
       detected_notes: req.detected_notes,
       durations_seconds: req.durations,
       scale_degrees: midis.map((m) => scaleDegreeLabel(m, key.tonic, key.mode)),
-      intervals: midis.slice(1).map((m, i) => `${req.detected_notes[i]}→${req.detected_notes[i + 1]}: ${m - midis[i] > 0 ? "+" : ""}${m - midis[i]} (${intervalName(m - midis[i])})`),
+      intervals: midis.slice(1).map((m, i) => `${req.detected_notes[i]}→${req.detected_notes[i + 1]}:${m - midis[i] > 0 ? "+" : ""}${m - midis[i]}(${intervalName(m - midis[i])})`),
+      melody_range: `${midiToName(Math.min(...midis), flats)}–${midiToName(Math.max(...midis), flats)}`,
+      ending_note: req.detected_notes[req.detected_notes.length - 1],
       estimated_key: req.estimated_key,
       key_confidence: req.confidence,
       key_confirmed_by_user: !!req.key_confirmed,
@@ -38,20 +57,22 @@ function melodyFacts(req: AiRequest) {
       relative_key: relativeKey(key.tonic, key.mode).name,
       tempo_bpm_estimate: req.tempo,
       diatonic_chords: diatonicChords(key.tonic, key.mode).map((d) => `${d.roman}=${d.symbol}`),
-      selected_progression: req.chords,
+      ...(req.task === "chords" ? { chord_slot_melody_notes: chordSlotsForPrompt(req.detected_notes, req.durations, parts) } : {}),
+      ...(req.chords?.length ? { selected_progression: req.chords } : {}),
     },
   };
 }
 
 export function buildPrompt(req: AiRequest): string {
-  const { data, midis } = melodyFacts(req);
-  const block = "Melody data (JSON):\n" + JSON.stringify(data, null, 1);
+  const { data, midis, flats } = melodyFacts(req);
+  // Compact JSON reduces prompt token overhead ~30% without losing any musical detail.
+  const block = "Melody data (JSON):\n" + JSON.stringify(data);
   switch (req.task) {
     case "chords":
       return `${block}
 
 Task: Suggest exactly 3 different chord progressions to accompany this melody (4 chords each, or 8 if the melody has 12+ notes).
-- Chords are spread evenly across the melody, in order. Prefer chords whose tones match the melody notes at that point.
+- Chords align 1-to-1 with chord_slot_melody_notes in order. Prefer chords whose tones support the melody notes in each slot and avoid repeating the same chord in every slot.
 - Build mainly from diatonic_chords. At most 2 chords per progression may come from outside the key (borrowed chord or secondary dominant), and the explanation must say why.
 - Progression 1: beginner-friendly, mostly I, IV, V, vi (or i, iv, V, VI in minor), fits the melody closely.
 - Progression 2: a different emotional colour (e.g. start on the relative minor/major, or one borrowed chord).
@@ -60,12 +81,12 @@ Task: Suggest exactly 3 different chord progressions to accompany this melody (4
 For each: name (catchy, 2-4 words), chords, mood, explanation (2-3 sentences citing specific melody notes), difficulty, voicing_tip (one practical guitar or piano tip).
 Also give "insight": 2 sentences on the melody's character (contour, range, where it feels like home).`;
     case "continue": {
-      const lo = midiToName(Math.min(...midis) - 3);
-      const hi = midiToName(Math.max(...midis) + 4);
+      const lo = midiToName(Math.min(...midis) - 3, flats);
+      const hi = midiToName(Math.max(...midis) + 4, flats);
       return `${block}
 
 Task: Continue this melody with 4 to 8 NEW notes that follow naturally from its last note (${req.detected_notes[req.detected_notes.length - 1]}).
-- Stay in ${req.estimated_key} and within the range ${lo} to ${hi}.
+- Stay in ${req.estimated_key} and within the range ${lo} to ${hi}.${req.chords?.length ? ` Keep it compatible with the selected progression (${req.chords.join(" – ")}).` : ""}
 - Use musical development: repeat or sequence a motif from the melody, answer the phrase, mostly stepwise motion, and end on a stable note (tonic or tonic-chord tone) unless deliberately leaving it open.
 - "continuation": only the new notes, in order, as note names with octaves.
 - "rhythm_beats": one length per new note, in beats, each one of 0.5, 1, 1.5, 2, 3 or 4.

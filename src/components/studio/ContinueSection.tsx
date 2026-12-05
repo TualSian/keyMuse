@@ -6,6 +6,7 @@ import { localContinuation } from "@/lib/music/fallbacks";
 import { nameToMidi } from "@/lib/music/notes";
 import type { ContinueResult } from "@/lib/ai/types";
 import type { Melody } from "@/lib/music/types";
+import { selectionFor } from "../AppProvider";
 import { IconNote, IconPlay, IconRefresh, IconSparkles, IconStop } from "../icons";
 import type { RollNote } from "../music/PianoRoll";
 import { Notice, SkeletonLines, Spinner } from "../ui";
@@ -38,8 +39,10 @@ export function ContinueSection({ melody }: { melody: Melody }) {
 
   useEffect(() => () => stopAllPlayback(), []);
 
+  const selected = selectionFor(melody)?.chords;
+
   const generate = () =>
-    run({}, (): ContinueResult => {
+    run({ chords: selected }, (): ContinueResult => {
       const k = melody.key!.best;
       return { ...localContinuation(melody.notes, k.tonic, k.mode), adjusted: [] };
     });
@@ -100,7 +103,7 @@ export function ContinueSection({ melody }: { melody: Melody }) {
                     <span
                       key={i}
                       className={`flex flex-col items-center rounded-lg border border-dashed px-2.5 py-1 transition ${
-                        i === active ? "scale-110 border-white bg-white text-ink-950" : "border-glow-400/50 bg-glow-500/10 text-glow-200"
+                        i === active ? "scale-110 border-contrast bg-contrast text-ink-950" : "border-glow-400/50 bg-glow-500/10 text-glow-200"
                       }`}
                     >
                       <span className="font-mono text-sm font-semibold">{n}</span>

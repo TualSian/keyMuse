@@ -68,7 +68,7 @@ export interface GenerateResult {
 export async function generateJson(opts: GenerateOptions): Promise<GenerateResult> {
   const cfg = geminiConfig(opts.env);
   const doFetch = opts.fetchImpl ?? fetch;
-  if (!cfg.configured) throw new GeminiUnavailableError(`Gemini is not configured: set ${cfg.missing.join(" and ")} in .env.local.`);
+  if (!cfg.configured) throw new GeminiUnavailableError(`Gemini is not configured: set ${cfg.missing.join(" and ")} (in .env.local locally, or as Cloud Run environment variables / secrets).`);
   const url = `${cfg.baseUrl}/v1beta/models/${cfg.model}:generateContent`;
 
   let useSchema = true;
@@ -125,7 +125,11 @@ export async function generateJson(opts: GenerateOptions): Promise<GenerateResul
       }
       if (res.status === 401 || res.status === 403) throw new GeminiUnavailableError("Gemini rejected the API key (or it lacks access to this model). Check GEMINI_API_KEY.");
       if (res.status === 404) throw new GeminiUnavailableError(`Gemini model "${cfg.model}" was not found. Check GEMINI_MODEL (e.g. gemini-4-hydrogen).`);
-      if (res.status === 429) throw new GeminiError("Gemini rate limit or quota reached — please wait a moment and try again.");
+      if (res.status === 429) {
+        const retryAfter = res.headers.get("retry-after");
+        const waitHint = retryAfter && /^\d+$/.test(retryAfter.trim()) ? ` (retry in ~${retryAfter.trim()}s)` : "";
+        throw new GeminiError(`Gemini rate limit or quota reached${waitHint} — please wait a moment and try again.`);
+      }
       if (res.status >= 500 && transientRetries-- > 0) {
         await sleep(800);
         continue;
@@ -186,7 +190,7 @@ export async function geminiStatus(opts: { force?: boolean; fetchImpl?: typeof f
   const cfg = geminiConfig(opts.env);
   const thinkingLevel = cfg.thinkingLevel ?? "model default";
   if (!cfg.configured) {
-    return { configured: false, status: "not_configured", model: cfg.model, message: `Set ${cfg.missing.join(" and ")} in .env.local to enable Gemini.`, thinkingLevel };
+    return { configured: false, status: "not_configured", model: cfg.model, message: `Set ${cfg.missing.join(" and ")} to enable Gemini (.env.local locally; env vars / Secret Manager on Cloud Run).`, thinkingLevel };
   }
   const sig = `${cfg.baseUrl}|${cfg.model}|${cfg.apiKey?.length}|${cfg.apiKey?.slice(-4)}`;
   const ttl = statusCache?.status.status === "ok" ? 10 * 60_000 : 60_000;

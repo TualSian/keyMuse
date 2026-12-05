@@ -62,7 +62,7 @@ export function MetronomePanel({ compact = false }: { compact?: boolean }) {
             <span
               key={i}
               className={`rounded-full transition-all duration-75 ${i === 0 ? "h-7 w-7 sm:h-8 sm:w-8" : "h-5 w-5 sm:h-6 sm:w-6"} ${
-                on ? (i === 0 ? "scale-125 bg-glow-400 shadow-[0_0_24px_rgba(34,211,238,0.8)]" : "scale-125 bg-muse-400 shadow-[0_0_20px_rgba(167,139,250,0.8)]") : "bg-white/10"
+                on ? (i === 0 ? "scale-125 bg-glow-400 shadow-[0_0_24px_rgba(34,211,238,0.8)]" : "scale-125 bg-muse-400 shadow-[0_0_20px_rgba(167,139,250,0.8)]") : "bg-contrast/10"
               }`}
             />
           );
@@ -75,7 +75,7 @@ export function MetronomePanel({ compact = false }: { compact?: boolean }) {
             −
           </button>
           <div>
-            <div className="font-display text-6xl font-bold tabular-nums tracking-tight text-white">{m.bpm}</div>
+            <div className="font-display text-6xl font-bold tabular-nums tracking-tight text-fg">{m.bpm}</div>
             <div className="text-xs uppercase tracking-[0.2em] text-slate-400">BPM · {tempoName(m.bpm)}</div>
           </div>
           <button onClick={() => m.setBpm(m.bpm + 1)} className="btn-ghost h-11 w-11 rounded-full p-0 text-xl" aria-label="Increase BPM">
@@ -101,10 +101,39 @@ export function MetronomePanel({ compact = false }: { compact?: boolean }) {
 
       <div className="flex flex-wrap justify-center gap-2">
         {[60, 80, 100, 120, 140].map((b) => (
-          <button key={b} onClick={() => m.setBpm(b)} className={`chip transition hover:text-white ${m.bpm === b ? "border-muse-400/50 text-white" : ""}`}>
+          <button key={b} onClick={() => m.setBpm(b)} className={`chip transition hover:text-fg ${m.bpm === b ? "border-muse-400/50 text-fg" : ""}`}>
             {b}
           </button>
         ))}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-contrast/[0.06] bg-ink-900/50 px-3.5 py-2.5">
+        <label className="flex items-center gap-2.5 text-xs text-slate-300">
+          <span className="label">Click volume</span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={Math.round(m.volume * 100)}
+            onChange={(e) => m.setVolume(Number(e.target.value) / 100)}
+            className="slider w-24 sm:w-28"
+            style={{ ["--fill" as string]: `${Math.round(m.volume * 100)}%` }}
+            aria-label="Metronome volume"
+          />
+          <span className="w-8 font-mono text-slate-400">{Math.round(m.volume * 100)}%</span>
+        </label>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={m.accentFirst}
+          onClick={() => m.setAccentFirst(!m.accentFirst)}
+          className="inline-flex items-center gap-2 text-xs text-slate-300"
+        >
+          <span>Accent beat 1</span>
+          <span className={`relative inline-block h-5 w-9 rounded-full transition ${m.accentFirst ? "bg-muse-500" : "bg-contrast/15"}`}>
+            <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${m.accentFirst ? "left-[18px]" : "left-0.5"}`} />
+          </span>
+        </button>
       </div>
 
       <div className="mt-auto grid grid-cols-3 gap-2">

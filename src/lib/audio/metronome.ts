@@ -16,13 +16,16 @@ export interface MetronomeClock {
 export interface Ticker {
   start(cb: () => void): void;
   stop(): void;
+  dispose?(): void;
 }
 
 export function createTicker(intervalMs = 25): Ticker {
   if (typeof Worker !== "undefined" && typeof Blob !== "undefined" && typeof URL !== "undefined" && "createObjectURL" in URL) {
     try {
       const src = `let t=null;onmessage=(e)=>{clearInterval(t);t=null;if(e.data==='start')t=setInterval(()=>postMessage(0),${intervalMs});};`;
-      const worker = new Worker(URL.createObjectURL(new Blob([src], { type: "application/javascript" })));
+      const url = URL.createObjectURL(new Blob([src], { type: "application/javascript" }));
+      const worker = new Worker(url);
+      URL.revokeObjectURL(url);
       return {
         start(cb) {
           worker.onmessage = () => cb();
@@ -31,6 +34,11 @@ export function createTicker(intervalMs = 25): Ticker {
         stop() {
           worker.postMessage("stop");
           worker.onmessage = null;
+        },
+        dispose() {
+          worker.postMessage("stop");
+          worker.onmessage = null;
+          worker.terminate();
         },
       };
     } catch {
@@ -43,6 +51,10 @@ export function createTicker(intervalMs = 25): Ticker {
       id = setInterval(cb, intervalMs);
     },
     stop() {
+      if (id !== null) clearInterval(id);
+      id = null;
+    },
+    dispose() {
       if (id !== null) clearInterval(id);
       id = null;
     },
@@ -60,6 +72,7 @@ export interface MetronomeDeps {
 export class Metronome {
   private _bpm = 90;
   private _beats = 4;
+  private _volume = 0.85;
   accentFirst = true;
   readonly scheduleAhead = 0.12; // seconds of audio scheduled ahead of the clock
   private nextTime = 0;
@@ -93,6 +106,12 @@ export class Metronome {
     this._beats = n;
     if (this.beat >= n) this.beat = 0; // switching 4/4 → 3/4 mid-bar restarts at a downbeat
   }
+  get volume() {
+    return this._volume;
+  }
+  set volume(v: number) {
+    this._volume = Math.max(0, Math.min(1, v));
+  }
 
   start() {
     if (this.active) return;
@@ -124,6 +143,12 @@ export class Metronome {
     this.onBeat?.(-1);
   }
 
+  /** Stop and release background worker resources. */
+  dispose() {
+    this.stop();
+    this.ticker.dispose?.();
+  }
+
   /** Schedule every click that falls inside the lookahead window. Safe to call at any rate. */
   pump() {
     if (!this.active) return;
@@ -153,10 +178,16 @@ export class Metronome {
     osc.frequency.value = accent ? 1760 : 1100;
     filt.type = "bandpass";
     filt.frequency.value = accent ? 2000 : 1300;
+    const peak = Math.max(0.0002, (accent ? 0.55 : 0.34) * this._volume);
     env.gain.setValueAtTime(0.0001, time);
-    env.gain.exponentialRampToValueAtTime(accent ? 0.5 : 0.3, time + 0.002);
+    env.gain.exponentialRampToValueAtTime(peak, time + 0.002);
     env.gain.exponentialRampToValueAtTime(0.0001, time + 0.05);
     osc.connect(filt).connect(env).connect(clock.destination);
+    osc.onended = () => {
+      osc.disconnect();
+      filt.disconnect();
+      env.disconnect();
+    };
     osc.start(time);
     osc.stop(time + 0.06);
   }

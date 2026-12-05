@@ -12,6 +12,8 @@ import {
   progressionFit,
   romanNumeral,
   suggestProgressions,
+  SUPPORTED_QUALITIES,
+  voiceLeadPianoProgression,
 } from "../../src/lib/music/chords";
 import { localContinuation, localExplain, localInterpret, localPractice } from "../../src/lib/music/fallbacks";
 import { estimateKey, explainKey, keyName, parseKeyName, relativeKey, scaleDegreeLabel, scaleOf } from "../../src/lib/music/key";
@@ -153,6 +155,54 @@ describe("chord parsing & voicings", () => {
     assert.deepEqual(pianoVoicing("G7"), [55, 59, 62, 65]);
     assert.equal(pianoVoicingNames("Bb"), "Bb3 D4 F4");
     assert.equal(pianoVoicing("C/E")[0] % 12, 4); // bass first
+  });
+  it("guitar voicings cover all 12 roots × all 19 qualities without 12th-fret open bugs or wrong 9ths", () => {
+    const roots = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+    for (const r of roots) {
+      for (const q of SUPPORTED_QUALITIES) {
+        const sym = `${r}${q}`;
+        const v = guitarVoicing(sym);
+        assert.ok(v, `missing guitar voicing for ${sym}`);
+        const pcs = parseChord(sym)!.pcs;
+        v!.frets.forEach((f, s) => {
+          if (f >= 0) assert.ok(pcs.includes(pitchClass([40, 45, 50, 55, 59, 64][s] + f)), `${sym} str ${s} fret ${f}`);
+        });
+      }
+    }
+    // E and A extended chords stay in low/open position instead of jumping to fret 12
+    assert.ok(guitarVoicing("A6")!.baseFret <= 4);
+    assert.ok(guitarVoicing("E6")!.baseFret <= 4);
+    assert.ok(guitarVoicing("A9")!.baseFret <= 4);
+    // Movable dominant 9th voicings actually contain the 9th (not 13th)
+    for (const sym of ["A9", "C9", "D9", "E9", "G9"]) {
+      const parsed = parseChord(sym)!;
+      const ninth = (parsed.root + 2) % 12;
+      const played = guitarVoicing(sym)!.frets.flatMap((f, s) => (f < 0 ? [] : [pitchClass([40, 45, 50, 55, 59, 64][s] + f)]));
+      assert.ok(played.includes(ninth), `${sym} missing 9th (pc ${ninth}); got ${played}`);
+    }
+  });
+  it("voiceLeadPianoProgression preserves chord tones & slash bass while reducing hand movement", () => {
+    const seq = ["C", "F", "G", "C"];
+    const led = voiceLeadPianoProgression(seq);
+    const raw = seq.map(pianoVoicing);
+    assert.equal(led.length, seq.length);
+    seq.forEach((sym, i) => {
+      const want = new Set(parseChord(sym)!.pcs);
+      const got = new Set(led[i].map(pitchClass));
+      assert.deepEqual(got, want, `${sym} pitch classes`);
+    });
+    const motion = (vs: number[][]) =>
+      vs.slice(1).reduce((s, v, i) => s + v.reduce((a, m, k) => a + Math.abs(m - vs[i][Math.min(k, vs[i].length - 1)]), 0), 0);
+    assert.ok(motion(led) < motion(raw), `voice-led motion ${motion(led)} should beat root-position ${motion(raw)}`);
+    // Slash chord bass stays lowest
+    const slash = voiceLeadPianoProgression(["C", "C/E", "F", "G/B"]);
+    assert.equal(pitchClass(slash[1][0]), 4); // E bass
+    assert.equal(pitchClass(slash[3][0]), 11); // B bass
+  });
+  it("key estimation down-weights low-confidence glitch notes", () => {
+    const clean = mel("C4 D4 E4 F4 G4 E4 C4");
+    const noisy = [...clean, { midi: 66, name: "F#4", start: 3.0, duration: 0.35, cents: 15, confidence: 0.35 }];
+    assert.equal(estimateKey(noisy)!.best.name, "C major");
   });
 });
 

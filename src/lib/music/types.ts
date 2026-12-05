@@ -40,8 +40,24 @@ export interface Melody {
   key: KeyEstimate | null;
   tempo: number | null;
   tuningOffsetCents: number;
+  /** 0..1 overall pitch-detection confidence (mean note confidence weighted by duration) */
+  analysisConfidence?: number;
+  /** 0..1 share of the recording that was cleanly voiced */
+  voicedRatio?: number;
   title?: string;
+  /** the chord progression the user chose for arrangements (persisted with the melody) */
+  selection?: ProgressionSelection;
 }
+
+export interface ProgressionSelection {
+  name: string;
+  chords: string[];
+  source: "theory" | "gemini";
+  /** key the progression was chosen in — a key change invalidates it */
+  key: string;
+}
+
+export type Arrangement = "vocal" | "piano" | "guitar";
 
 export interface ChordProgression {
   name: string;
